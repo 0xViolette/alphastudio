@@ -1,24 +1,3 @@
-(executable
- (name chandelier)
- (public_name chandelier)
- (libraries rheo rheo-backtest rheo-ta unix))
-
-(executable
- (name chandelier_35)
- (public_name chandelier_35)
- (libraries rheo rheo-backtest rheo-ta unix))
-
-(executable
- (name chandelier_35_fix)
- (public_name chandelier_35_fix)
- (libraries rheo rheo-backtest rheo-ta unix))
-
-(executable
- (name baseline)
- (public_name baseline)
- (libraries rheo rheo-backtest rheo-ta unix))
-
-(executable
- (name baseline_35)
- (public_name baseline_35)
- (libraries rheo rheo-backtest rheo-ta unix))
+(executables
+ (names baseline baseline_35 chandelier chandelier_25_3 chandelier_35 chandelier_35_fix smooth)
+ (libraries rheo-trading command))

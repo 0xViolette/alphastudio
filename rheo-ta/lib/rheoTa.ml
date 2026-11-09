@@ -1,3 +1,18 @@
+module type S = sig
+  type 'a signal
+
+  val sum : int -> float signal -> float signal
+  val sma : int -> float signal -> float signal
+  val ema : int -> float signal -> float signal
+  val crossover : float signal -> float signal -> bool signal
+  val crossunder : float signal -> float signal -> bool signal
+  val highest : int -> float signal -> float signal
+  val lowest : int -> float signal -> float signal
+  val bars_since : bool signal -> float signal
+  val tr : float signal
+  val atr : int -> float signal
+end
+
 module Make
     (D : Rheo.Dsl.S)
     (Bars : sig
@@ -5,8 +20,7 @@ module Make
       val high : float D.signal
       val low : float D.signal
       val close : float D.signal
-    end) =
-struct
+    end) : S with type 'a signal := 'a D.signal = struct
   open D
   open Bars
   open Ops

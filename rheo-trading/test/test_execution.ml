@@ -1,4 +1,4 @@
-open RheoBacktest
+open RheoTrading
 open Order
 
 let failures = ref 0
@@ -132,7 +132,8 @@ let test_gap_fill () =
       [ enter_long "gap" 1. (Stop 105.) ]
   in
   check_ids "gap fill" fills [ "gap" ];
-  check "gap uses open" (List.hd fills).price 110.
+  check "gap uses open" (List.hd fills).price 110.;
+  check "gap retains stop trigger" (List.hd fills).trigger_price 105.
 
 let test_entry_with_protective_exit () =
   let b = broker () in

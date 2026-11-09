@@ -1,0 +1,4 @@
+(library
+ (name rheoTrading)
+ (public_name rheo-trading)
+ (libraries rheo rheo-ta))

@@ -17,10 +17,11 @@
      - stamp duty options              0.003% of premium buy side
      - GST                             18% on brokerage + exchange + SEBI
 
-   [Synthetic_futures] is a cost-only model of a two-leg synthetic future:
-   buy call + sell put for a long, sell call + buy put for a short. It does
-   not model option premium cash flows, expiry, or exercise; positions are
-   assumed to be squared off before expiry. *)
+   [Synthetic_futures] is the cost model of a two-leg synthetic future: buy
+   call + sell put for a long, sell call + buy put for a short. Given the
+   fill's option legs it prices slippage and fees from their real premiums;
+   without legs it falls back to premiums as a fixed % of the price. Expiry is
+   handled by rolling (see [Broker.roll]), never by exercise. *)
 
 type fill_ctx = {
   side : Order.side;
@@ -29,6 +30,7 @@ type fill_ctx = {
   lots : float;
   lot_size : float;
   bar : Bar.t;
+  legs : Bar.legs option; (* the option pair, when trading a synthetic *)
 }
 
 type result = { slippage : float; fee : float }
@@ -89,6 +91,49 @@ let default_params =
     opt_tick_size = 0.05;
   }
 
+(* A cost setting that is a non-negative number. One row here gives it its
+   default, validation, command-line flag and schema entry. *)
+type knob = {
+  key : string;
+  label : string;
+  unit : string;
+  default : float;
+  min : float;
+  applies_to : string list;
+  get : params -> float;
+  set : params -> float -> params;
+}
+
+let knob ?(unit = "") ?(min = 0.) key label applies_to get set =
+  { key; label; unit; default = get default_params; min; applies_to; get; set }
+
+let knobs =
+  [
+    knob "slip_ticks" "Slippage ticks" [ "futures"; "simple" ]
+      (fun p -> p.slip_ticks)
+      (fun p v -> { p with slip_ticks = v });
+    knob "slip_range_pct" "Slippage % of bar range" [ "futures" ]
+      (fun p -> p.slip_range_pct)
+      (fun p v -> { p with slip_range_pct = v });
+    knob "fee_per_order" "Flat fee per order"
+      [ "futures"; "synthetic_futures"; "simple" ]
+      (fun p -> p.fee_per_order)
+      (fun p v -> { p with fee_per_order = v });
+    knob "call_premium_pct" "Call premium % of underlying"
+      [ "synthetic_futures" ]
+      (fun p -> p.call_premium_pct)
+      (fun p v -> { p with call_premium_pct = v });
+    knob "put_premium_pct" "Put premium % of underlying" [ "synthetic_futures" ]
+      (fun p -> p.put_premium_pct)
+      (fun p v -> { p with put_premium_pct = v });
+    knob "opt_slip_ticks" "Option slippage ticks per leg" [ "synthetic_futures" ]
+      (fun p -> p.opt_slip_ticks)
+      (fun p v -> { p with opt_slip_ticks = v });
+    knob "opt_slip_pct" "Option slippage % of premium" [ "synthetic_futures" ]
+      (fun p -> p.opt_slip_pct)
+      (fun p v -> { p with opt_slip_pct = v });
+  ]
+
 let preset_name = function
   | No_costs -> "none"
   | Futures -> "futures"
@@ -115,18 +160,14 @@ let presets =
   ]
 
 let validate p =
-  let check name v =
-    if (not (Float.is_finite v)) || v < 0. then
-      invalid_arg
-        (Printf.sprintf "costs: %s must be a finite number >= 0 (got %g)" name v)
-  in
-  check "slip_ticks" p.slip_ticks;
-  check "slip_range_pct" p.slip_range_pct;
-  check "fee_per_order" p.fee_per_order;
-  check "call_premium_pct" p.call_premium_pct;
-  check "put_premium_pct" p.put_premium_pct;
-  check "opt_slip_ticks" p.opt_slip_ticks;
-  check "opt_slip_pct" p.opt_slip_pct;
+  List.iter
+    (fun k ->
+      let v = k.get p in
+      if (not (Float.is_finite v)) || v < k.min then
+        invalid_arg
+          (Printf.sprintf "costs: %s must be a finite number >= %g (got %g)"
+             k.key k.min v))
+    knobs;
   (match p.tick_size_override with
   | None -> ()
   | Some v ->
@@ -249,7 +290,7 @@ let simple p =
     ~fee:(fee_per_order p.fee_per_order)
     ()
 
-let synthetic p =
+let approximate_synthetic p =
   let call_premium ctx = p.call_premium_pct /. 100. *. ctx.price in
   let put_premium ctx = p.put_premium_pct /. 100. *. ctx.price in
   let buy_premium ctx =
@@ -292,6 +333,52 @@ let synthetic p =
     ~fee:(fee_sum [ brokerage; txn; sebi; stt; stamp; gst ])
     ()
 
+(* one option leg executed at [price], per the NSE options schedule *)
+let option_leg_fee p ~side ~price ~lots ~lot_size =
+  let turnover = price *. lots *. lot_size in
+  let brokerage = p.fee_per_order in
+  let txn = fee_bps rates.nse_options_txn_bps turnover in
+  let sebi = fee_bps rates.sebi_bps turnover in
+  let stt =
+    match side with Order.Sell -> fee_bps rates.stt_options_bps turnover | Buy -> 0.
+  in
+  let stamp =
+    match side with Order.Buy -> fee_bps rates.stamp_options_bps turnover | Sell -> 0.
+  in
+  brokerage +. txn +. sebi +. stt +. stamp +. (rates.gst *. (brokerage +. txn +. sebi))
+
+(* Both legs slip against the order, by ticks plus a % of their own premium,
+   never below one tick; the synthetic moves by the legs' combined slippage. *)
+let synthetic_with_legs p (ctx : fill_ctx) (legs : Bar.legs) =
+  let open Order in
+  let slips = match ctx.kind with Limit _ -> false | Market | Stop _ -> true in
+  let execute side premium =
+    if not slips then premium
+    else
+      let slip = (p.opt_slip_ticks *. p.opt_tick_size) +. (p.opt_slip_pct /. 100. *. premium) in
+      Float.max p.opt_tick_size (premium +. (Float.of_int (sign_of_side side) *. slip))
+  in
+  let call_side = ctx.side in
+  let put_side = match call_side with Buy -> Sell | Sell -> Buy in
+  let call = execute call_side legs.call and put = execute put_side legs.put in
+  let adverse side executed raw = Float.of_int (sign_of_side side) *. (executed -. raw) in
+  let leg_fee side price = option_leg_fee p ~side ~price ~lots:ctx.lots ~lot_size:ctx.lot_size in
+  {
+    slippage = adverse call_side call legs.call +. adverse put_side put legs.put;
+    fee = leg_fee call_side call +. leg_fee put_side put;
+  }
+
+let synthetic p =
+  let approximate = approximate_synthetic p in
+  {
+    approximate with
+    apply =
+      (fun ctx ->
+        match ctx.legs with
+        | Some legs -> synthetic_with_legs p ctx legs
+        | None -> approximate.apply ctx);
+  }
+
 let of_params p =
   validate p;
   match p.preset with
@@ -299,33 +386,3 @@ let of_params p =
   | Futures -> futures p
   | Synthetic_futures -> synthetic p
   | Simple -> simple p
-
-type knob = {
-  key : string;
-  label : string;
-  unit : string;
-  default : float;
-  min : float;
-  applies_to : string list;
-}
-
-let knob ?(unit = "") ?(min = 0.) key label default applies_to =
-  { key; label; unit; default; min; applies_to }
-
-let knobs =
-  [
-    knob "slip_ticks" "Slippage ticks" default_params.slip_ticks
-      [ "futures"; "simple" ];
-    knob "slip_range_pct" "Slippage % of bar range"
-      default_params.slip_range_pct [ "futures" ];
-    knob "fee_per_order" "Flat fee per order" default_params.fee_per_order
-      [ "futures"; "synthetic_futures"; "simple" ];
-    knob "call_premium_pct" "Call premium % of underlying"
-      default_params.call_premium_pct [ "synthetic_futures" ];
-    knob "put_premium_pct" "Put premium % of underlying"
-      default_params.put_premium_pct [ "synthetic_futures" ];
-    knob "opt_slip_ticks" "Option slippage ticks per leg"
-      default_params.opt_slip_ticks [ "synthetic_futures" ];
-    knob "opt_slip_pct" "Option slippage % of premium"
-      default_params.opt_slip_pct [ "synthetic_futures" ];
-  ]

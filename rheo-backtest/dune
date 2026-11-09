@@ -1,0 +1,11 @@
+; costs_schema.json (read by analytics) must match the OCaml cost model;
+; after changing Costs, run `dune runtest` then `dune promote`
+(rule
+ (with-stdout-to
+  costs_schema.json.gen
+  (run %{exe:bin/main.exe} --schema)))
+
+(rule
+ (alias runtest)
+ (action
+  (diff costs_schema.json costs_schema.json.gen)))

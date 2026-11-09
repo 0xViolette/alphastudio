@@ -1,4 +1,4 @@
-open RheoBacktest
+open RheoTrading
 module D = Rheo.Dsl.Make ()
 module Env = Env.Make (D)
 module Machine = (val D.compile ())

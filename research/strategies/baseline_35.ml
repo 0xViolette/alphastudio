@@ -1,10 +1,6 @@
-let cfg = RheoBacktest.Cli.parse Sys.argv
-
-module Papa = RheoBacktest.Backtest.Make ()
-
-let () =
-  let open Papa in
-  let open Papa.Ops in
+let strategy (module S : RheoTrading.Strategy.S) =
+  let open S in
+  let open S.Ops in
   let echannel = 10 in
   let risk = 0.0035 in
   let leverage = 2.0 in
@@ -38,8 +34,8 @@ let () =
   let lx2n = Position.entry_price - (!atrgunak * atr_at_entry) in
   let sx2n = Position.entry_price + (!atrgunak * atr_at_entry) in
   let bullish = close > mov and bearish = close < mov in
-  exit_long "2NL" (Stop lx2n) (Position.entry_price > se);
-  exit_short "2NS" (Stop sx2n) (Position.entry_price < le);
+  exit_long "2NL" (Stop lx2n) (Position.is_long && Position.entry_price > se);
+  exit_short "2NS" (Stop sx2n) (Position.is_short && Position.entry_price < le);
   exit_short "LE cover" (Stop le) bullish;
   enter_long "LE" tradecon (Stop le) bullish;
   exit_long "SE cover" (Stop se) bearish;
@@ -50,5 +46,6 @@ let () =
   observe tradecon "tradecon";
   observe atr_at_entry "atr_at_entry";
   observe lx2n "lx2n";
-  observe sx2n "sx2n";
-  Papa.run_csv_cli cfg
+  observe sx2n "sx2n"
+
+let () = Command.run strategy

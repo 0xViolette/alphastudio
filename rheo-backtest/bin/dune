@@ -1,4 +1,5 @@
 (executable
  (name main)
  (public_name rheo-backtest-config)
+ (package rheo-backtest)
  (libraries rheo-backtest unix))

@@ -1,8 +1,17 @@
+open RheoTrading
+
+(* what the input stream describes: plain OHLC bars, or synthetic option-pair
+   events with legs and rolls (protocol/synthetic.md) *)
+type instrument = Plain | Synthetic
+
+(* the CSV report for people, or binary columns for programs (protocol/results.md) *)
+type output = Csv | Binary
+
 type t = {
-  costs : Costs.t;
+  run : Runner.config;
+  instrument : instrument;
+  output : output;
   params : Costs.params;
-  lot_size : float;
-  initial_balance : float;
   from_ts : int64 option;
   till_ts : int64 option; (* exclusive: first midnight IST after the till date *)
 }

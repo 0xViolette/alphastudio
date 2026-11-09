@@ -1,3 +1,5 @@
+open RheoTrading
+
 (* Shared command-line parsing for strategies and configuration utilities.
    Explicit flags win; there is no environment-variable or .env fallback. *)
 
@@ -59,13 +61,7 @@ let usage =
 let parse_raw argv =
   let current = ref 0 in
   let preset_arg = ref None in
-  let slip_ticks = ref None in
-  let slip_range_pct = ref None in
-  let fee_per_order = ref None in
-  let call_premium_pct = ref None in
-  let put_premium_pct = ref None in
-  let opt_slip_ticks = ref None in
-  let opt_slip_pct = ref None in
+  let overrides = ref [] in (* knob values given on the command line, newest first *)
   let tick_size = ref None in
   let opt_tick_size = ref None in
   let lot_size = ref Config.default_lot_size in
@@ -73,29 +69,23 @@ let parse_raw argv =
   let from_arg = ref None in
   let till_arg = ref None in
   let print_costs = ref false in
+  let instrument = ref Config.Plain in
+  let output = ref Config.Csv in
+  let back_adjust = ref true in
   let set_float r = Arg.Float (fun x -> r := Some x) in
   let specs =
     [
       ( "--costs",
         Arg.String (fun s -> preset_arg := Some s),
         "PRESET  none | futures | synthetic_futures | simple" );
-      ("--slip-ticks", set_float slip_ticks, "F  futures slippage in ticks");
-      ( "--slip-range-pct",
-        set_float slip_range_pct,
-        "F  futures slippage as % of bar range" );
-      ("--fee-per-order", set_float fee_per_order, "F  flat fee per order");
-      ( "--call-premium-pct",
-        set_float call_premium_pct,
-        "F  synthetic call premium as % of underlying" );
-      ( "--put-premium-pct",
-        set_float put_premium_pct,
-        "F  synthetic put premium as % of underlying" );
-      ( "--opt-slip-ticks",
-        set_float opt_slip_ticks,
-        "F  option slippage in ticks per leg" );
-      ( "--opt-slip-pct",
-        set_float opt_slip_pct,
-        "F  option slippage as % of premium" );
+    ]
+    @ List.map
+        (fun (k : Costs.knob) ->
+          ( "--" ^ String.map (fun c -> if c = '_' then '-' else c) k.key,
+            Arg.Float (fun x -> overrides := (k, x) :: !overrides),
+            "F  " ^ k.label ))
+        Costs.knobs
+    @ [
       ( "--tick-size",
         set_float tick_size,
         "F  futures tick override (default: NSE price step)" );
@@ -114,6 +104,17 @@ let parse_raw argv =
       ( "--till",
         Arg.String (fun s -> till_arg := Some s),
         "YYYY-MM-DD  last day of the backtest, inclusive (IST)" );
+      ( "--instrument",
+        Arg.Symbol
+          ( [ "plain"; "synthetic" ],
+            fun s -> instrument := if s = "synthetic" then Config.Synthetic else Plain ),
+        "  input stream: plain OHLC bars (default) or synthetic option events" );
+      ( "--no-back-adjust",
+        Arg.Clear back_adjust,
+        " keep signal history unadjusted at synthetic rolls" );
+      ( "--binary",
+        Arg.Unit (fun () -> output := Config.Binary),
+        " write binary columns (protocol/results.md) instead of the CSV report" );
       ( "--print-costs",
         Arg.Set print_costs,
         "print the effective cost model to stderr" );
@@ -138,21 +139,18 @@ let parse_raw argv =
                     s)))
   in
   let params : Costs.params =
-    {
-      preset;
-      slip_ticks = choose !slip_ticks p.slip_ticks;
-      slip_range_pct = choose !slip_range_pct p.slip_range_pct;
-      fee_per_order = choose !fee_per_order p.fee_per_order;
-      call_premium_pct = choose !call_premium_pct p.call_premium_pct;
-      put_premium_pct = choose !put_premium_pct p.put_premium_pct;
-      opt_slip_ticks = choose !opt_slip_ticks p.opt_slip_ticks;
-      opt_slip_pct = choose !opt_slip_pct p.opt_slip_pct;
-      tick_size_override =
-        (match !tick_size with
-        | None -> p.tick_size_override
-        | Some v -> Some v);
-      opt_tick_size = choose !opt_tick_size p.opt_tick_size;
-    }
+    List.fold_left
+      (fun params ((k : Costs.knob), x) -> k.set params x)
+      {
+        p with
+        preset;
+        tick_size_override =
+          (match !tick_size with
+          | None -> p.tick_size_override
+          | Some v -> Some v);
+        opt_tick_size = choose !opt_tick_size p.opt_tick_size;
+      }
+      (List.rev !overrides)
   in
   if !lot_size <= 0. || not (Float.is_finite !lot_size) then
     raise (Error "--lot-size must be a finite number > 0");
@@ -169,19 +167,23 @@ let parse_raw argv =
   | _ -> ());
   let costs = Costs.of_params params in
   let explicit =
-    !preset_arg <> None || !slip_ticks <> None || !slip_range_pct <> None
-    || !fee_per_order <> None || !call_premium_pct <> None
-    || !put_premium_pct <> None || !opt_slip_ticks <> None
-    || !opt_slip_pct <> None || !tick_size <> None || !opt_tick_size <> None
+    !preset_arg <> None || !overrides <> [] || !tick_size <> None
+    || !opt_tick_size <> None
   in
   if !print_costs then
     Printf.eprintf "costs: %s [%s]\n%!" costs.desc
       (if explicit then "cli" else "default");
   ({
-     costs;
+     run =
+       {
+         lot_size = !lot_size;
+         initial_balance = !initial_balance;
+         costs;
+         back_adjust = !back_adjust;
+       };
+     instrument = !instrument;
+     output = !output;
      params;
-     lot_size = !lot_size;
-     initial_balance = !initial_balance;
      from_ts;
      till_ts;
    }

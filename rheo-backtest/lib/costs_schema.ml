@@ -1,3 +1,5 @@
+open RheoTrading
+
 let json_escape s =
   let b = Buffer.create (String.length s + 8) in
   String.iter
@@ -53,7 +55,7 @@ let json () =
     "{\n\
      \"as_of\":%s,\n\
      \"default_preset\":%s,\n\
-     \"defaults\":{\"slip_ticks\":%s,\"slip_range_pct\":%s,\"fee_per_order\":%s,\"call_premium_pct\":%s,\"put_premium_pct\":%s,\"opt_slip_ticks\":%s,\"opt_slip_pct\":%s,\"opt_tick_size\":%s},\n\
+     \"defaults\":{%s,\"opt_tick_size\":%s},\n\
      \"lot_size\":%s,\n\
      \"initial_balance\":%s,\n\
      \"presets\":[%s],\n\
@@ -62,13 +64,11 @@ let json () =
      }\n"
     (json_string Costs.as_of)
     (json_string (Costs.preset_name p.preset))
-    (json_float p.slip_ticks)
-    (json_float p.slip_range_pct)
-    (json_float p.fee_per_order)
-    (json_float p.call_premium_pct)
-    (json_float p.put_premium_pct)
-    (json_float p.opt_slip_ticks)
-    (json_float p.opt_slip_pct)
+    (String.concat ","
+       (List.map
+          (fun (k : Costs.knob) ->
+            Printf.sprintf "%s:%s" (json_string k.key) (json_float k.default))
+          Costs.knobs))
     (json_float p.opt_tick_size)
     (json_float Config.default_lot_size)
     (json_float Config.default_initial_balance)

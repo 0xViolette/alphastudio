@@ -1,3 +1,4 @@
+open RheoTrading
 open RheoBacktest
 
 let failures = ref 0
@@ -30,7 +31,7 @@ let bar : Bar.t =
   }
 
 let ctx ?(lots = 8.) ?(lot_size = 65.) kind side =
-  { Costs.side; kind; price = 20_000.; lots; lot_size; bar }
+  { Costs.side; kind; price = 20_000.; lots; lot_size; bar; legs = None }
 
 let round_trip model ~lot_size ~lots ~price kind side =
   let fill =
@@ -48,6 +49,7 @@ let round_trip model ~lot_size ~lots ~price kind side =
           low = price -. 100.;
           close = price;
         };
+      legs = None;
     }
   in
   model.Costs.apply fill
@@ -100,6 +102,7 @@ let () =
       lots = 1.;
       lot_size = 65.;
       bar = gap_bar;
+      legs = None;
     }
   in
   let buy = futures.Costs.apply (gap_ctx Order.Buy) in
@@ -172,7 +175,7 @@ let () =
 
   print_endline "== CLI";
   let cfg = Cli.parse_raw [| "strategy"; "--costs"; "none" |] in
-  check_str "cli none" cfg.costs.name "none";
+  check_str "cli none" cfg.run.costs.name "none";
   let cfg =
     Cli.parse_raw
       [|
@@ -185,9 +188,9 @@ let () =
         "70";
       |]
   in
-  check_str "cli synthetic" cfg.costs.name "synthetic_futures";
+  check_str "cli synthetic" cfg.run.costs.name "synthetic_futures";
   check "cli call premium" cfg.params.call_premium_pct 2.5;
-  check "cli lot size" cfg.lot_size 70.;
+  check "cli lot size" cfg.run.lot_size 70.;
   check_bool "cli invalid slip"
     (raises (fun () ->
          ignore (Cli.parse_raw [| "strategy"; "--slip-ticks"; "-1." |])));
@@ -225,6 +228,37 @@ let () =
          ignore
            (Cli.parse_raw
               [| "strategy"; "--from"; "2025-01-01"; "--till"; "2024-01-01" |])));
+  (* a fill from the former Python option model's trade log: SE, 5 lots,
+     sell call 298.15 / buy put 258.70 at strike 17850 *)
+  let legs : Bar.legs = { call = 298.15; put = 258.70; strike = 17_850. } in
+  let with_legs =
+    synthetic.Costs.apply
+      {
+        Costs.side = Order.Sell;
+        kind = Order.Stop 17_889.45;
+        price = Bar.synthetic legs;
+        lots = 5.;
+        lot_size = 65.;
+        bar = gap_bar;
+        legs = Some legs;
+      }
+  in
+  check "option legs fee" with_legs.fee 270.39404974538746;
+  check "option legs slippage" with_legs.slippage (1.54075 +. 1.3435);
+  check "option legs limit has no slippage"
+    (synthetic.Costs.apply
+       {
+         Costs.side = Order.Buy;
+         kind = Order.Limit 17_889.45;
+         price = Bar.synthetic legs;
+         lots = 5.;
+         lot_size = 65.;
+         bar = gap_bar;
+         legs = Some legs;
+       })
+      .slippage
+    0.;
+
   let schema = Costs_schema.json () in
   let contains needle =
     let n = String.length needle in

@@ -8,6 +8,7 @@ type fill = {
   id : string;
   side : side;
   price : float;
+  trigger_price : float;
   lots : float;
   fees : float;
 }

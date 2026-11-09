@@ -1,8 +1,4 @@
-let cfg = RheoBacktest.Cli.parse Sys.argv
-
-module S = RheoBacktest.Backtest.Make ()
-
-let () =
+let strategy (module S : RheoTrading.Strategy.S) =
   let open S in
   let open S.Ops in
   let echannel = 10 in
@@ -43,12 +39,12 @@ let () =
   let trail_n = 22 in
   let chand_l = Ta.highest trail_n high - (!trail_mult * atr) in
   let chand_s = Ta.lowest trail_n low + (!trail_mult * atr) in
-  exit_long "2NL" (Stop lx2n) (Position.entry_price > se);
+  exit_long "2NL" (Stop lx2n) (Position.is_long && Position.entry_price > se);
   exit_long "TRL" (Stop chand_l)
-    (chand_l > Position.entry_price && chand_l < close);
-  exit_short "2NS" (Stop sx2n) (Position.entry_price < le);
+    (Position.is_long && chand_l > Position.entry_price && chand_l < close);
+  exit_short "2NS" (Stop sx2n) (Position.is_short && Position.entry_price < le);
   exit_short "TRS" (Stop chand_s)
-    (chand_s < Position.entry_price && chand_s > close);
+    (Position.is_short && chand_s < Position.entry_price && chand_s > close);
   exit_short "LE cover" (Stop le) bullish;
   enter_long "LE" tradecon (Stop le) bullish;
   exit_long "SE cover" (Stop se) bearish;
@@ -63,5 +59,6 @@ let () =
   observe le "le";
   observe se "se";
   observe chand_l "chand_l";
-  observe chand_s "chand_s";
-  S.run_csv_cli cfg
+  observe chand_s "chand_s"
+
+let () = Command.run strategy

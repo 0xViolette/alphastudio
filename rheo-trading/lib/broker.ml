@@ -8,6 +8,9 @@ type t = {
   mutable portfolio : Portfolio.t;
   mutable next_seq : int;
   mutable orders : working list;
+  (* added to the portfolio's entry prices: rolls move the position to a new
+     contract but the strategy keeps seeing its entry in that contract's terms *)
+  mutable entry_shift : float;
 }
 
 let create ~lot_size ~initial_balance ?(costs = Costs.none) () =
@@ -17,6 +20,7 @@ let create ~lot_size ~initial_balance ?(costs = Costs.none) () =
     portfolio = Portfolio.create initial_balance;
     next_seq = 0;
     orders = [];
+    entry_shift = 0.;
   }
 
 let initial_balance t = Portfolio.initial_balance t.portfolio
@@ -25,8 +29,13 @@ let realised_pnl t = Portfolio.realised_pnl t.portfolio
 let net_lots t = Portfolio.net_lots t.portfolio
 let net_dir t = Portfolio.net_dir t.portfolio
 let signed_net_lots t = Portfolio.signed_net_lots t.portfolio
-let entry_price t = Portfolio.entry_price t.portfolio
-let avg_entry_price t = Portfolio.avg_entry_price t.portfolio
+let entry_price t =
+  Option.map (fun p -> p +. t.entry_shift) (Portfolio.entry_price t.portfolio)
+
+let avg_entry_price t =
+  Option.map
+    (fun p -> p +. t.entry_shift)
+    (Portfolio.avg_entry_price t.portfolio)
 
 let side_of = function
   | Enter_long _ | Exit_short -> Buy
@@ -93,7 +102,8 @@ let replace_orders t requests =
         let lots = lots_for_action request.action ~net in
         if not (Float.is_finite lots) then
           invalid_request request "has a non-finite computed quantity";
-        if lots > 0. || is_exit request.action then Some (request, lots) else None)
+        if lots > 0. || is_exit request.action then Some (request, lots)
+        else None)
       requests
   in
   t.orders <- [];
@@ -146,67 +156,140 @@ let sync_orders t =
       else cancel t o.request.id)
     t.orders
 
-let execute_bar t bar =
-  let path_cursor = ref 0. in
-  let next_fill () =
-    let net_dir = net_dir t in
-    let blocked o =
-      o.lots <= 0.
-      || match o.side with Buy -> net_dir > 0. | Sell -> net_dir < 0.
-    in
-    let candidates =
-      List.filter_map
-        (fun o ->
-          if blocked o then None
-          else
-            match fill_on_bar bar o with
-            | Some exec when exec.path_dist >= !path_cursor -> Some (exec, o)
-            | _ -> None)
-        t.orders
-    in
-    let earlier (e1, o1) (e2, o2) =
-      compare
-        (e1.path_dist, e1.open_priority, o1.seq)
-        (e2.path_dist, e2.open_priority, o2.seq)
-    in
-    match List.sort earlier candidates with
-    | [] -> None
-    | (exec, o) :: _ ->
-        path_cursor := exec.path_dist;
-        cancel t o.request.id;
-        (* the trigger logic above runs on the raw price; costs only move the
-         executed price (slippage, against the order) and debit the fee *)
+type trigger = {
+  request : Order.request;
+  side : side;
+  lots : float;
+  price : float;
+  path_dist : float;
+}
+
+let next_trigger t ?(from = 0.) ?(only = fun _ -> true) bar =
+  let net_dir = net_dir t in
+  let blocked (o : working) =
+    o.lots <= 0. || (not (only o.request)) || match o.side with Buy -> net_dir > 0. | Sell -> net_dir < 0.
+  in
+  let candidates =
+    List.filter_map
+      (fun (o : working) ->
+        if blocked o then None
+        else
+          match fill_on_bar bar o with
+          | Some (exec : execution) when exec.path_dist >= from -> Some (exec, o)
+          | _ -> None)
+      t.orders
+  in
+  let earlier ((e1 : execution), (o1 : working)) ((e2 : execution), (o2 : working)) =
+    compare
+      (e1.path_dist, e1.open_priority, o1.seq)
+      (e2.path_dist, e2.open_priority, o2.seq)
+  in
+  match List.sort earlier candidates with
+  | [] -> None
+  | ((exec : execution), (o : working)) :: _ ->
+      Some
+        {
+          request = o.request;
+          side = o.side;
+          lots = o.lots;
+          price = exec.price;
+          path_dist = exec.path_dist;
+        }
+
+let take t trigger = cancel t trigger.request.id
+
+let apply_fill t fill =
+  let before = net_dir t in
+  t.portfolio <- Portfolio.apply_fill ~lot_size:t.lot_size t.portfolio fill;
+  if net_dir t <> before then t.entry_shift <- 0.;
+  sync_orders t
+
+let execute_bar t ?legs bar =
+  let rec collect from fills =
+    match next_trigger t ~from bar with
+    | None -> List.rev fills
+    | Some tr ->
+        take t tr;
+        (* the trigger logic runs on the raw price; costs only move the
+           executed price (slippage, against the order) and debit the fee *)
         let res =
           t.costs.apply
             {
-              Costs.side = o.side;
-              kind = o.request.kind;
-              price = exec.price;
-              lots = o.lots;
+              Costs.side = tr.side;
+              kind = tr.request.kind;
+              price = tr.price;
+              lots = tr.lots;
               lot_size = t.lot_size;
               bar;
+              legs;
             }
         in
-        let dir = Float.of_int (sign_of_side o.side) in
-        let price = exec.price +. (dir *. res.slippage) in
+        let dir = Float.of_int (sign_of_side tr.side) in
+        let trigger_price =
+          match tr.request.kind with Market -> tr.price | Limit p | Stop p -> p
+        in
         let fill =
           {
-            id = o.request.id;
-            side = o.side;
-            price;
-            lots = o.lots;
+            id = tr.request.id;
+            side = tr.side;
+            price = tr.price +. (dir *. res.slippage);
+            trigger_price;
+            lots = tr.lots;
             fees = res.fee;
           }
         in
-        t.portfolio <-
-          Portfolio.apply_fill ~lot_size:t.lot_size t.portfolio fill;
-        Some fill
+        apply_fill t fill;
+        collect tr.path_dist (fill :: fills)
   in
-  let rec collect fills =
-    match next_fill () with
-    | None -> List.rev fills
-    | Some fill ->
-        sync_orders t;
-        collect (fill :: fills)
+  collect 0. []
+
+let shift_price gap = function
+  | Market -> Market
+  | Limit p -> Limit (p +. gap)
+  | Stop p -> Stop (p +. gap)
+
+(* a fill at the raw price of [legs], with the cost model's slippage and fee *)
+let market_fill t ~id ~side ~lots (bar : Bar.t) (legs : Bar.legs) =
+  let price = Bar.synthetic legs in
+  let res =
+    t.costs.apply
+      { Costs.side; kind = Market; price; lots; lot_size = t.lot_size; bar; legs = Some legs }
   in
-  collect []
+  let dir = Float.of_int (sign_of_side side) in
+  let fill =
+    { id; side; price = price +. (dir *. res.slippage); trigger_price = price; lots; fees = res.fee }
+  in
+  t.portfolio <- Portfolio.apply_fill ~lot_size:t.lot_size t.portfolio fill;
+  fill
+
+let shift_orders t gap =
+  t.orders <-
+    List.map
+      (fun (o : working) ->
+        { o with request = { o.request with kind = shift_price gap o.request.kind } })
+      t.orders
+
+let carry_entry t ~shown ~gap =
+  t.entry_shift <- shown +. gap -. Option.get (Portfolio.entry_price t.portfolio)
+
+let roll t (r : Event.roll) =
+  let gap = Event.roll_gap r in
+  shift_orders t gap;
+  let lots = net_lots t in
+  if lots = 0. then []
+  else
+    let held_side = if net_dir t > 0. then Buy else Sell in
+    let close_side = if held_side = Buy then Sell else Buy in
+    let shown_entry = Option.get (entry_price t) in
+    let bar price : Bar.t =
+      { timestamp = r.timestamp; open_ = price; high = price; low = price; close = price }
+    in
+    let exit_price = Bar.synthetic r.exit and entry_price' = Bar.synthetic r.entry in
+    let close =
+      market_fill t ~id:"ROLLOVER_SQUAREOFF" ~side:close_side ~lots (bar exit_price) r.exit
+    in
+    let reopen =
+      market_fill t ~id:"ROLLOVER_REENTRY" ~side:held_side ~lots (bar entry_price') r.entry
+    in
+    carry_entry t ~shown:shown_entry ~gap;
+    [ close; reopen ]
