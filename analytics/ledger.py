@@ -74,7 +74,7 @@ def replay(bars: list[Bar], initial: float) -> AccountSeries:
                 and not is_zero(remaining)
                 and sign(positions[0].quantity) == -sign(remaining)
             ):
-                position = positions.pop(0)
+                position = positions[0]
                 direction = float(sign(position.quantity))
                 closed = min(abs(position.quantity), abs(remaining))
                 gross = direction * closed * (fill.price - position.price)
@@ -96,18 +96,9 @@ def replay(bars: list[Bar], initial: float) -> AccountSeries:
                     )
                 )
 
-                left = position.quantity - direction * closed
-                if not is_zero(left):
-                    positions.insert(
-                        0,
-                        _OpenPosition(
-                            position.price,
-                            left,
-                            position.opened,
-                            position.bar_index,
-                            position.fee_per_unit,
-                        ),
-                    )
+                position.quantity -= direction * closed
+                if is_zero(position.quantity):
+                    positions.pop(0)
                 remaining += direction * closed
 
             if not is_zero(remaining):
