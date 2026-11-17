@@ -1,22 +1,24 @@
-"""Emit new_data.csv as raw little-endian OHLC binary to stdout.
+"""Emit a DD/MM/YYYY OHLC CSV as raw little-endian binary to stdout.
 
 Date and Time are joined into a single timestamp and emitted as Unix
-seconds; the naive wall clock is interpreted as IST (Asia/Kolkata), so
-converting a timestamp back with Asia/Kolkata recovers the original
-Date/Time. Assumes the CSV is already in chronological order
+seconds. The source wall clock is IST by default, or UTC with
+--source-timezone UTC. Assumes the CSV is already in chronological order
 (per protocol/ohlc.md).
 
-Differences from data.csv: Date is DD/MM/YYYY and Time is a 24-hour
-HHMM field. The trailing volume column (present in the rows but not the
-header) is ignored; the wire format is OHLC only.
+Input timestamps are either separate Date (DD/MM/YYYY) and Time (HHMM)
+fields, or a single Time field in M/D/YYYY HH:MM format. Volume is ignored;
+the wire format is OHLC only. --resample-30m combines rows into OHLC bars
+aligned to :00 and :30.
 
 Usage:
-    python new_data_emitter.py > ohlc.bin
-    python new_data_emitter.py | <consumer>
+    python ohlc_csv_emitter.py > ohlc.bin
+    python ohlc_csv_emitter.py --csv data/raw/BTCUSDT_30m_futures.csv \
+        --source-timezone UTC > btc.bin
 
 Direct runs in a terminal are refused; stdout must be redirected or piped.
 """
 
+import argparse
 import csv
 import os
 import struct
@@ -30,6 +32,13 @@ IST = timezone(timedelta(hours=5, minutes=30))
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--csv", type=Path, default=CSV)
+    parser.add_argument("--source-timezone", choices=("IST", "UTC"), default="IST")
+    parser.add_argument("--resample-30m", action="store_true")
+    args = parser.parse_args()
+    source_timezone = timezone.utc if args.source_timezone == "UTC" else IST
+
     # Restore default SIGPIPE disposition so a downstream consumer that
     # exits early (e.g. `| head -c 40`) kills us with exit 141 instead of
     # raising BrokenPipeError with a traceback. Guarded for Windows.
@@ -48,20 +57,38 @@ def main():
         raise SystemExit(2)
     out = sys.stdout.buffer
     try:
-        with CSV.open(newline="") as f:
+        with args.csv.open(newline="") as f:
+            bucket = None
+            ohlc = None
             for row in csv.DictReader(f):
-                stamp = datetime.strptime(
-                    f"{row['Date']} {row['Time']}", "%d/%m/%Y %H%M"
-                ).replace(tzinfo=IST)
-                out.write(
-                    STRUCT.pack(
-                        int(stamp.timestamp()),
-                        float(row["Open"]),
-                        float(row["High"]),
-                        float(row["Low"]),
-                        float(row["Close"]),
+                if row.get("Date") is None:
+                    stamp = datetime.strptime(row["Time"], "%m/%d/%Y %H:%M")
+                else:
+                    stamp = datetime.strptime(
+                        f"{row['Date']} {row['Time']}", "%d/%m/%Y %H%M"
                     )
-                )
+                stamp = stamp.replace(tzinfo=source_timezone)
+                values = [
+                    float(row["Open"]),
+                    float(row["High"]),
+                    float(row["Low"]),
+                    float(row["Close"]),
+                ]
+                if not args.resample_30m:
+                    out.write(STRUCT.pack(int(stamp.timestamp()), *values))
+                    continue
+                current = stamp.replace(minute=0 if stamp.minute < 30 else 30)
+                if current != bucket:
+                    if ohlc is not None:
+                        out.write(STRUCT.pack(int(bucket.timestamp()), *ohlc))
+                    bucket = current
+                    ohlc = values
+                else:
+                    ohlc[1] = max(ohlc[1], values[1])
+                    ohlc[2] = min(ohlc[2], values[2])
+                    ohlc[3] = values[3]
+            if ohlc is not None:
+                out.write(STRUCT.pack(int(bucket.timestamp()), *ohlc))
     except BrokenPipeError:
         # Downstream closed the pipe early. Silence the traceback and the
         # second "Exception ignored on flushing sys.stdout" error by
