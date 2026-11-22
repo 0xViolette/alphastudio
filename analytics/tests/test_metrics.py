@@ -1,7 +1,7 @@
 import unittest
 
 from analytics.ledger import replay
-from analytics.metrics import analyze
+from analytics.metrics import analyze, cagr_of
 
 from .fixtures import account_bars
 
@@ -29,7 +29,6 @@ class PerformanceCharacterizationTests(unittest.TestCase):
         self.assertEqual(values["exposure"], 0.8)
         self.assertEqual(values["maxdd"], -1510)
         self.assertAlmostEqual(values["maxdd_pct"], -1510 / 11975)
-        self.assertEqual(result.worst_i, 2)
         self.assertAlmostEqual(values["monthly"][(2024, 1)], 0.146)
         self.assertAlmostEqual(values["annual"][2024], 0.146)
         self.assertEqual(values["monthly_points"][(2024, 1)], 15)
@@ -54,3 +53,10 @@ class PerformanceCharacterizationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CagrTests(unittest.TestCase):
+    def test_a_balance_at_or_below_zero_is_a_total_loss(self):
+        self.assertAlmostEqual(cagr_of(121.0, 100.0, 2.0), 0.1)
+        self.assertEqual(cagr_of(-5.0, 100.0, 2.0), -1.0)
+        self.assertEqual(cagr_of(0.0, 100.0, 2.0), -1.0)

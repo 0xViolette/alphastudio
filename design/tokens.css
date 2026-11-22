@@ -1,0 +1,116 @@
+/* Tokens. Surfaces are frosted glass over soft fields of light. The default
+   is One Dark; the themes below override only what they change:
+   - midnight: the Ghostty one-dark-darkened background, near-black glass, dim light;
+   - obsidian: almost black, minimal glass, no coloured light;
+   - aurora: very dark, vivid light behind deep glass;
+   - light: One Light. */
+:root {
+  --bg: #17191d;
+  --light-1: rgba(97, 175, 239, 0.24);
+  --light-2: rgba(198, 120, 221, 0.20);
+  --light-3: rgba(86, 182, 194, 0.16);
+  --glass: rgba(40, 44, 52, 0.42);
+  --glass-strong: rgba(33, 37, 43, 0.7);
+  --glass-edge: rgba(255, 255, 255, 0.07);
+  --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+  --raised: rgba(62, 68, 81, 0.45);
+  --border: rgba(171, 178, 191, 0.11);
+  --grid: rgba(171, 178, 191, 0.06);
+  --text: #abb2bf;
+  --strong: #d7dae0;
+  --muted: #7f848e;
+  --accent: #61afef;
+  --on-accent: #17191d;
+  --positive: #98c379;
+  --negative: #e06c75;
+  --warning: #e5c07b;
+  --series-1: #61afef;
+  --series-2: #e5c07b;
+  --series-3: #98c379;
+  --series-4: #c678dd;
+  --series-5: #56b6c2;
+  --series-6: #d19a66;
+  --blur: blur(24px) saturate(160%);
+  --sans: "IBM Plex Sans Variable", -apple-system, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s6: 24px;
+  --radius: 10px;
+  --radius-small: 6px;
+  color-scheme: dark;
+}
+
+[data-theme="midnight"] {
+  --light-1: rgba(97, 175, 239, 0.07);
+  --light-2: rgba(198, 120, 221, 0.05);
+  --light-3: rgba(86, 182, 194, 0.04);
+  --glass: rgba(255, 255, 255, 0.025);
+  --glass-strong: rgba(14, 16, 19, 0.72);
+  --glass-edge: rgba(255, 255, 255, 0.05);
+  --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+  --raised: rgba(255, 255, 255, 0.045);
+  --border: rgba(255, 255, 255, 0.07);
+  --grid: rgba(255, 255, 255, 0.04);
+}
+
+[data-theme="obsidian"] {
+  --bg: #0b0c0e;
+  --light-1: transparent;
+  --light-2: transparent;
+  --light-3: transparent;
+  --glass: rgba(255, 255, 255, 0.02);
+  --glass-strong: rgba(10, 11, 13, 0.8);
+  --glass-edge: rgba(255, 255, 255, 0.04);
+  --glass-shadow: none;
+  --raised: rgba(255, 255, 255, 0.04);
+  --border: rgba(255, 255, 255, 0.08);
+  --grid: rgba(255, 255, 255, 0.035);
+  --on-accent: #0b0c0e;
+}
+
+[data-theme="aurora"] {
+  --bg: #0d0f13;
+  --light-1: rgba(97, 175, 239, 0.30);
+  --light-2: rgba(198, 120, 221, 0.26);
+  --light-3: rgba(86, 182, 194, 0.22);
+  --glass: rgba(13, 15, 19, 0.45);
+  --glass-strong: rgba(13, 15, 19, 0.6);
+  --glass-edge: rgba(255, 255, 255, 0.09);
+  --glass-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  --raised: rgba(255, 255, 255, 0.05);
+  --border: rgba(255, 255, 255, 0.09);
+  --grid: rgba(255, 255, 255, 0.05);
+  --blur: blur(32px) saturate(180%);
+}
+
+[data-theme="light"] {
+  --bg: #e9eaee;
+  --light-1: rgba(64, 120, 242, 0.18);
+  --light-2: rgba(166, 38, 164, 0.10);
+  --light-3: rgba(1, 132, 188, 0.10);
+  --glass: rgba(255, 255, 255, 0.55);
+  --glass-strong: rgba(250, 250, 250, 0.7);
+  --glass-edge: rgba(255, 255, 255, 0.9);
+  --glass-shadow: 0 10px 30px rgba(56, 58, 66, 0.10);
+  --raised: rgba(56, 58, 66, 0.06);
+  --border: rgba(56, 58, 66, 0.10);
+  --grid: rgba(56, 58, 66, 0.06);
+  --text: #383a42;
+  --strong: #1f2127;
+  --muted: #696c77;
+  --accent: #4078f2;
+  --on-accent: #ffffff;
+  --positive: #50a14f;
+  --negative: #e45649;
+  --warning: #c18401;
+  --series-1: #4078f2;
+  --series-2: #c18401;
+  --series-3: #50a14f;
+  --series-4: #a626a4;
+  --series-5: #0184bc;
+  --series-6: #986801;
+  color-scheme: light;
+}

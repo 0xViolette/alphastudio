@@ -1,12 +1,16 @@
 """Statistical helpers and account-level performance analysis."""
 
 from dataclasses import dataclass
-from math import exp, isfinite, sqrt
+from math import exp, isfinite, prod, sqrt
 from statistics import NormalDist
+
+import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 
 from .ledger import is_zero, replay
 
 NORMAL = NormalDist()
+NAN = float("nan")
 
 
 def moments(xs):
@@ -29,7 +33,7 @@ def quantile(xs, q):
     """Linear-interpolation quantile of a sorted-able sample."""
     ys = sorted(xs)
     if not ys:
-        return float("nan")
+        return NAN
     pos = q * (len(ys) - 1)
     lo, hi = int(pos), min(int(pos) + 1, len(ys) - 1)
     return ys[lo] + (ys[hi] - ys[lo]) * (pos - lo)
@@ -77,6 +81,11 @@ def expected_max_sharpe(trials, var_sharpe):
     return sqrt(var_sharpe) * g
 
 
+def cagr_of(final, initial, years):
+    """Compound annual growth; a balance at or below zero is a total loss."""
+    return (final / initial) ** (1 / years) - 1 if final > 0 else -1.0
+
+
 def ulcer_index(dd_pct):
     """Martin (1987): RMS of the percentage drawdown series."""
     return sqrt(sum(d * d for d in dd_pct) / len(dd_pct))
@@ -111,13 +120,6 @@ def drawdowns(equity, initial=None):
     return dd, peaks, episodes
 
 
-def math_prod(xs):
-    p = 1.0
-    for x in xs:
-        p *= x
-    return p
-
-
 @dataclass(slots=True)
 class Performance:
     metrics: dict
@@ -131,9 +133,169 @@ class Performance:
     day_equity: list[float]
     returns: list[float]
 
-    @property
-    def worst_i(self):
-        return min(range(len(self.drawdown_pct)), key=self.drawdown_pct.__getitem__)
+
+def daily_returns(equity, initial):
+    """Returns between consecutive values; the first is measured from `initial`."""
+    return [now / before - 1 for before, now in zip([initial, *equity], equity)]
+
+
+def _drawdown_metrics(dd, peaks, dd_pct, episodes, dates, days):
+    """Worst, longest and current drawdowns, and the five deepest episodes."""
+
+    def depth_pct(episode):
+        return episode["depth"] / peaks[episode["trough_i"]]
+
+    def ep_days(episode):
+        recovered = episode["recover"] is not None
+        end = dates[episode["recover"]].date() if recovered else days[-1]
+        return (end - dates[episode["peak_i"]].date()).days
+
+    def ep_bars(episode):
+        recovered = episode["recover"] is not None
+        end = episode["recover"] if recovered else len(dates) - 1
+        return sum(1 for i in range(episode["peak_i"], end + 1) if dd[i] < 0)
+
+    worst_p = min(range(len(dd_pct)), key=dd_pct.__getitem__)
+    worst_ep = min(episodes, key=depth_pct, default=None)
+    longest_ep = max(episodes, key=ep_days, default=None)
+    current_ep = episodes[-1] if episodes and episodes[-1]["recover"] is None else None
+    top5 = sorted(episodes, key=depth_pct)[:5]
+    underwater_days = sum(ep_days(episode) for episode in episodes)
+    span_days = (days[-1] - days[0]).days
+    recovered_at = worst_ep["recover"] if worst_ep is not None else None
+
+    if recovered_at is not None:
+        recovery = f"{dates[recovered_at]:%d %b %Y}"
+    else:
+        recovery = "not yet (open)" if worst_ep else "n/a"
+    return dict(
+        maxdd=dd[worst_p],
+        maxdd_pct=dd_pct[worst_p] / 100,
+        maxdd_peak=dates[worst_ep["peak_i"]] if worst_ep else dates[0],
+        maxdd_trough=dates[worst_p],
+        maxdd_len_days=(dates[worst_p] - dates[worst_ep["peak_i"]]).days if worst_ep else 0,
+        maxdd_rec=recovery,
+        cur_dd=dd[-1] / peaks[-1],
+        cur_days=(days[-1] - dates[current_ep["peak_i"]].date()).days if current_ep else 0,
+        avg_dd=sum(e["depth"] for e in episodes) / len(episodes) if episodes else 0.0,
+        avg_dd_pct=sum(depth_pct(e) * 100 for e in episodes) / len(episodes) if episodes else 0.0,
+        n_ep=len(episodes),
+        longest_days=ep_days(longest_ep) if longest_ep else 0,
+        longest_fills=ep_bars(longest_ep) if longest_ep else 0,
+        underwater_pct=underwater_days / span_days if span_days else 0.0,
+        underwater_days=underwater_days,
+        span_days=span_days,
+        top5=[episode["depth"] for episode in top5],
+        peak_at_episode=[peaks[episode["trough_i"]] for episode in top5],
+    )
+
+
+def _trade_metrics(trades):
+    """(per-trade statistics, gross win, gross loss, best trade, worst trade)."""
+    pnls = [trade.pnl for trade in trades]
+    wins = [pnl for pnl in pnls if pnl > 0]
+    losses = [pnl for pnl in pnls if pnl <= 0]
+    gross_win, gross_loss = sum(wins), -sum(losses)
+
+    def longest_streak(is_hit):
+        best = current = 0
+        for pnl in pnls:
+            current = current + 1 if is_hit(pnl) else 0
+            best = max(best, current)
+        return best
+
+    best = max((t for t in trades if t.pnl > 0), key=lambda t: t.pnl, default=None)
+    worst = min((t for t in trades if t.pnl <= 0), key=lambda t: t.pnl, default=None)
+    stats = {
+        "n": len(trades),
+        "wins": len(wins),
+        "losses": len(losses),
+        "win_rate": len(wins) / len(trades) if trades else 0.0,
+        "avg_win": gross_win / len(wins) if wins else 0.0,
+        "avg_loss": -gross_loss / len(losses) if losses else 0.0,
+        "payoff": (gross_win / len(wins)) / (gross_loss / len(losses))
+        if wins and losses and gross_loss
+        else 0.0,
+        "expectancy": sum(pnls) / len(pnls) if pnls else 0.0,
+        "max_win": best.pnl if best else None,
+        "max_loss": worst.pnl if worst else None,
+        "max_win_streak": longest_streak(lambda pnl: pnl > 0),
+        "max_loss_streak": longest_streak(lambda pnl: pnl <= 0),
+        "avg_hold_days": sum((t.exit - t.entry).total_seconds() / 86400 for t in trades)
+        / len(trades)
+        if trades
+        else 0.0,
+        "avg_hold_bars": sum(t.bars for t in trades) / len(trades) if trades else 0.0,
+    }
+    return stats, gross_win, gross_loss, best, worst
+
+
+def _compounded_returns(days, day_equity, initial):
+    """Month-by-month returns, and the calendar-year returns they compound to."""
+    month_end = {}
+    for day, value in zip(days, day_equity):
+        month_end[(day.year, day.month)] = value
+    monthly, by_year = {}, {}
+    previous = initial
+    for key in sorted(month_end):
+        monthly[key] = month_end[key] / previous - 1
+        by_year.setdefault(key[0], []).append(monthly[key])
+        previous = month_end[key]
+    annual = {year: prod(1 + r for r in returns) - 1 for year, returns in by_year.items()}
+    return monthly, annual
+
+
+def _points_by_period(trades):
+    """Trade points summed by exit month and by exit year."""
+    monthly, annual = {}, {}
+    for trade in trades:
+        key = (trade.exit.year, trade.exit.month)
+        monthly[key] = monthly.get(key, 0.0) + trade.points
+    for (year, _), value in monthly.items():
+        annual[year] = annual.get(year, 0.0) + value
+    return monthly, annual
+
+
+def _benchmark_metrics(bh_equity, rets, initial, years, ppy, rf_r):
+    """Buy-and-hold statistics, and the strategy's standing against them."""
+    bh_dd, bh_peaks, _ = drawdowns(bh_equity, initial)
+    bh_rets = daily_returns(bh_equity, initial)
+    mean_r, sd_r, _, _ = moments(rets)
+    b_mean, b_sd, _, _ = moments(bh_rets)
+    bench = {
+        "total": bh_equity[-1] / initial - 1,
+        "final": bh_equity[-1],
+        "cagr": cagr_of(bh_equity[-1], initial, years),
+        "maxdd": min(d / p for d, p in zip(bh_dd, bh_peaks)),
+        "sharpe": (b_mean - rf_r) / b_sd * sqrt(ppy) if b_sd else NAN,
+        **dict.fromkeys(("ir", "te", "beta", "corr", "alpha", "up_cap", "down_cap"), NAN),
+    }
+    if not sd_r:
+        return bench
+
+    def capture(pairs):
+        """Strategy return per unit of benchmark return, over the given days."""
+        if not pairs or not sum(b for _, b in pairs):
+            return NAN
+        return (sum(a for a, _ in pairs) / len(pairs)) / (sum(b for _, b in pairs) / len(pairs))
+
+    n = len(rets)
+    active = [a - b for a, b in zip(rets, bh_rets)]
+    a_mean, a_sd, _, _ = moments(active)
+    cov = sum((a - mean_r) * (b - b_mean) for a, b in zip(rets, bh_rets)) / (n - 1)
+    var_b = sum((b - b_mean) ** 2 for b in bh_rets) / (n - 1)
+    beta = cov / var_b if var_b else NAN
+    pairs = list(zip(rets, bh_rets))
+    bench.update(
+        ir=a_mean / a_sd * sqrt(ppy) if a_sd else NAN,
+        te=a_sd * sqrt(ppy),
+        beta=beta,
+        corr=cov / (sd_r * b_sd) if b_sd else NAN,
+        alpha=(mean_r - rf_r - beta * (b_mean - rf_r)) * ppy if isfinite(beta) else NAN,
+        up_cap=capture([p for p in pairs if p[1] > 0]),
+        down_cap=capture([p for p in pairs if p[1] < 0]),
+    )
+    return bench
 
 
 def analyze(
@@ -162,9 +324,7 @@ def analyze(
     trades = account.trades
     dates = [bar.dt for bar in bars]
     n_bars = len(bars)
-    day_index = {}
-    for i, dt in enumerate(dates):
-        day_index[dt.date()] = i
+    day_index = {dt.date(): i for i, dt in enumerate(dates)}  # last bar of each day
     days = sorted(day_index)
     day_equity = [equity[day_index[day]] for day in days]
     n_days = len(days)
@@ -177,8 +337,7 @@ def analyze(
                 "return-based statistics are undefined"
             )
 
-    rets = [day_equity[i] / day_equity[i - 1] - 1 for i in range(1, n_days)]
-    rets.insert(0, day_equity[0] / initial - 1)
+    rets = daily_returns(day_equity, initial)
     years = (days[-1] - days[0]).days / 365.25
     ppy = n_days / years
     mean_r, sd_r, skew, kurt = moments(rets)
@@ -186,185 +345,49 @@ def analyze(
     ann_vol = sd_r * sqrt(ppy)
     rf_r, mar_r = rf / ppy, mar / ppy
     total = equity[-1] / initial - 1
-    cagr = (equity[-1] / initial) ** (1 / years) - 1
+    cagr = cagr_of(equity[-1], initial, years)
 
     dd, peaks, episodes = drawdowns(equity, initial)
     dd_pct = [value / peak * 100 for value, peak in zip(dd, peaks)]
-    worst_p = min(range(n_bars), key=lambda i: dd_pct[i])
-    worst_ep = min(
-        episodes,
-        key=lambda episode: episode["depth"] / peaks[episode["trough_i"]],
-        default=None,
-    )
-    depths = [episode["depth"] for episode in episodes]
-    depths_pct = [
-        episode["depth"] / peaks[episode["trough_i"]] * 100
-        for episode in episodes
-    ]
-
-    def ep_days(episode):
-        start = dates[episode["peak_i"]].date()
-        end = (
-            dates[episode["recover"]].date()
-            if episode["recover"] is not None
-            else days[-1]
-        )
-        return (end - start).days
-
-    def ep_bars(episode):
-        end = (
-            episode["recover"]
-            if episode["recover"] is not None
-            else n_bars - 1
-        )
-        return sum(1 for i in range(episode["peak_i"], end + 1) if dd[i] < 0)
-
-    underwater_days = sum(ep_days(episode) for episode in episodes)
-    span_days = (days[-1] - days[0]).days
-    rec = worst_ep["recover"] if worst_ep is not None else None
-    longest_ep = max(episodes, key=ep_days, default=None)
-    cur_ep = episodes[-1] if episodes and episodes[-1]["recover"] is None else None
-    cur_days = (days[-1] - dates[cur_ep["peak_i"]].date()).days if cur_ep else 0
+    drawdown = _drawdown_metrics(dd, peaks, dd_pct, episodes, dates, days)
+    maxdd_pct = drawdown["maxdd_pct"]
 
     downside = downside_deviation(rets, mar_r)
     omega_num = sum(max(r - mar_r, 0.0) for r in rets)
     omega_den = sum(max(mar_r - r, 0.0) for r in rets)
     ulcer = ulcer_index(dd_pct)
-    maxdd_pct_dec = dd_pct[worst_p] / 100
-    sharpe = (mean_r - rf_r) / sd_r * sqrt(ppy) if sd_r else float("nan")
-    sortino = (mean_r - mar_r) / downside * sqrt(ppy) if downside else float("nan")
-    calmar = cagr / abs(maxdd_pct_dec) if maxdd_pct_dec else float("nan")
+    sharpe = (mean_r - rf_r) / sd_r * sqrt(ppy) if sd_r else NAN
+    sortino = (mean_r - mar_r) / downside * sqrt(ppy) if downside else NAN
+    calmar = cagr / abs(maxdd_pct) if maxdd_pct else NAN
 
-    pnls = [trade.pnl for trade in trades]
-    wins = [pnl for pnl in pnls if pnl > 0]
-    losses = [pnl for pnl in pnls if pnl <= 0]
-    gross_win, gross_loss = sum(wins), -sum(losses)
-
-    def streaks(pred):
-        best = current = 0
-        for pnl in pnls:
-            current = current + 1 if pred(pnl) else 0
-            best = max(best, current)
-        return best
-
-    best_t = max(
-        (trade for trade in trades if trade.pnl > 0),
-        key=lambda trade: trade.pnl,
-        default=None,
-    )
-    worst_t = min(
-        (trade for trade in trades if trade.pnl <= 0),
-        key=lambda trade: trade.pnl,
-        default=None,
-    )
-    trade_stats = {
-        "n": len(trades),
-        "wins": len(wins),
-        "losses": len(losses),
-        "win_rate": len(wins) / len(trades) if trades else 0.0,
-        "avg_win": gross_win / len(wins) if wins else 0.0,
-        "avg_loss": -gross_loss / len(losses) if losses else 0.0,
-        "payoff": (gross_win / len(wins)) / (gross_loss / len(losses))
-        if wins and losses and gross_loss else 0.0,
-        "expectancy": sum(pnls) / len(pnls) if pnls else 0.0,
-        "max_win": best_t.pnl if best_t else None,
-        "max_loss": worst_t.pnl if worst_t else None,
-        "max_win_streak": streaks(lambda pnl: pnl > 0),
-        "max_loss_streak": streaks(lambda pnl: pnl <= 0),
-        "avg_hold_days": sum(
-            (trade.exit - trade.entry).total_seconds() / 86400 for trade in trades
-        ) / len(trades) if trades else 0.0,
-        "avg_hold_bars": sum(trade.bars for trade in trades) / len(trades)
-        if trades else 0.0,
-    }
-
-    month_end = {}
-    for day, value in zip(days, day_equity):
-        month_end[(day.year, day.month)] = value
-    monthly, annual = {}, {}
-    previous = initial
-    for key in sorted(month_end):
-        month_return = month_end[key] / previous - 1
-        monthly[key] = month_return
-        annual.setdefault(key[0], []).append(month_return)
-        previous = month_end[key]
-    annual = {
-        year: math_prod(1 + r for r in returns) - 1
-        for year, returns in annual.items()
-    }
-
-    monthly_points, annual_points = {}, {}
-    for trade in trades:
-        key = (trade.exit.year, trade.exit.month)
-        monthly_points[key] = monthly_points.get(key, 0.0) + trade.points
-    for key, value in monthly_points.items():
-        annual_points[key[0]] = annual_points.get(key[0], 0.0) + value
+    trade_stats, gross_win, gross_loss, best_t, worst_t = _trade_metrics(trades)
+    monthly, annual = _compounded_returns(days, day_equity, initial)
+    monthly_points, annual_points = _points_by_period(trades)
 
     bench = None
-    bench_bars = list(benchmark_equity) if benchmark_equity is not None else []
+    bench_bars = []
     if benchmark_equity is not None:
+        bench_bars = list(benchmark_equity)
         bh_equity = [bench_bars[day_index[day]] for day in days]
-        bh_dd, bh_peaks, _ = drawdowns(bh_equity, initial)
-        bh_rets = [bh_equity[i] / bh_equity[i - 1] - 1 for i in range(1, n_days)]
-        bh_rets.insert(0, bh_equity[0] / initial - 1)
-        b_mean, b_sd, _, _ = moments(bh_rets)
-        bench = {
-            "total": bh_equity[-1] / initial - 1,
-            "final": bh_equity[-1],
-            "cagr": (bh_equity[-1] / initial) ** (1 / years) - 1,
-            "maxdd": min(d / p for d, p in zip(bh_dd, bh_peaks)),
-            "sharpe": (b_mean - rf_r) / b_sd * sqrt(ppy) if b_sd else float("nan"),
-            "ir": float("nan"),
-            "te": float("nan"),
-            "beta": float("nan"),
-            "corr": float("nan"),
-            "alpha": float("nan"),
-            "up_cap": float("nan"),
-            "down_cap": float("nan"),
-        }
-        if sd_r:
-            active = [a - b for a, b in zip(rets, bh_rets)]
-            a_mean, a_sd, _, _ = moments(active)
-            cov = sum(
-                (a - mean_r) * (b - b_mean) for a, b in zip(rets, bh_rets)
-            ) / (n_days - 1)
-            var_b = sum((b - b_mean) ** 2 for b in bh_rets) / (n_days - 1)
-            beta = cov / var_b if var_b else float("nan")
-            corr = cov / (sd_r * b_sd) if b_sd else float("nan")
-            up = [(a, b) for a, b in zip(rets, bh_rets) if b > 0]
-            dn = [(a, b) for a, b in zip(rets, bh_rets) if b < 0]
-            bench.update({
-                "ir": a_mean / a_sd * sqrt(ppy) if a_sd else float("nan"),
-                "te": a_sd * sqrt(ppy),
-                "beta": beta,
-                "corr": corr,
-                "alpha": (mean_r - rf_r - beta * (b_mean - rf_r)) * ppy
-                if isfinite(beta) else float("nan"),
-                "up_cap": (sum(a for a, _ in up) / len(up)) /
-                          (sum(b for _, b in up) / len(up))
-                if up and sum(b for _, b in up) else float("nan"),
-                "down_cap": (sum(a for a, _ in dn) / len(dn)) /
-                            (sum(b for _, b in dn) / len(dn))
-                if dn and sum(b for _, b in dn) else float("nan"),
-            })
+        bench = _benchmark_metrics(bh_equity, rets, initial, years, ppy, rf_r)
 
-    sr_period = (mean_r - rf_r) / sd_r if sd_r else float("nan")
-    psr0 = psr(n_days, sr_period, skew, kurt) if sd_r else float("nan")
+    sr_period = (mean_r - rf_r) / sd_r if sd_r else NAN
+    psr0 = psr(n_days, sr_period, skew, kurt) if sd_r else NAN
     sr_target = 1.0 / sqrt(ppy)
-    mintrl = (
-        0.0 if sd_r and psr(n_days, sr_period, skew, kurt, sr_target) >= 0.95
-        else min_track_record(sr_period, sr_target, skew, kurt)
-        if sd_r else float("nan")
-    )
+    if not sd_r:
+        mintrl = NAN
+    elif psr(n_days, sr_period, skew, kurt, sr_target) >= 0.95:
+        mintrl = 0.0
+    else:
+        mintrl = min_track_record(sr_period, sr_target, skew, kurt)
     var_sharpe = sharpe_var(n_days, sr_period, skew, kurt) * ppy if sd_r else 0.0
     emax = expected_max_sharpe(trials, var_sharpe)
     dsr = (
         psr(n_days, sr_period, skew, kurt, sr_star=emax / sqrt(ppy))
-        if sd_r and trials > 0 else float("nan")
+        if sd_r and trials > 0
+        else NAN
     )
-    top5_eps = sorted(
-        episodes, key=lambda episode: episode["depth"] / peaks[episode["trough_i"]]
-    )[:5]
+    var95, var99 = quantile(rets, 0.05), quantile(rets, 0.01)
 
     values = dict(
         strategy=strategy,
@@ -386,9 +409,9 @@ def analyze(
         ann_vol=ann_vol,
         ppy=ppy,
         best_day_r=max(rets),
-        best_day=days[max(range(n_days), key=lambda i: rets[i])],
+        best_day=days[rets.index(max(rets))],
         worst_day_r=min(rets),
-        worst_day=days[min(range(n_days), key=lambda i: rets[i])],
+        worst_day=days[rets.index(min(rets))],
         pos_days=sum(1 for r in rets if r > 0),
         monthly=monthly,
         rf=rf,
@@ -396,31 +419,12 @@ def analyze(
         sharpe=sharpe,
         sortino=sortino,
         calmar=calmar,
-        omega=omega_num / omega_den if omega_den else float("nan"),
+        omega=omega_num / omega_den if omega_den else NAN,
         ulcer=ulcer,
-        upi=ann_ret * 100 / ulcer if ulcer else float("nan"),
-        recovery=total / abs(maxdd_pct_dec) if maxdd_pct_dec else float("nan"),
-        profit_factor=gross_win / gross_loss if gross_loss else float("nan"),
-        maxdd=dd[worst_p],
-        maxdd_pct=maxdd_pct_dec,
-        maxdd_peak=dates[worst_ep["peak_i"]] if worst_ep else dates[0],
-        maxdd_trough=dates[worst_p],
-        maxdd_len_days=(dates[worst_p] - dates[worst_ep["peak_i"]]).days
-        if worst_ep else 0,
-        maxdd_rec=f"{dates[rec]:%d %b %Y}" if rec is not None
-        else "not yet (open)" if worst_ep else "n/a",
-        cur_dd=dd[-1] / peaks[-1],
-        cur_days=cur_days,
-        avg_dd=sum(depths) / len(depths) if depths else 0.0,
-        avg_dd_pct=sum(depths_pct) / len(depths_pct) if depths else 0.0,
-        n_ep=len(episodes),
-        longest_days=ep_days(longest_ep) if longest_ep else 0,
-        longest_fills=ep_bars(longest_ep) if longest_ep else 0,
-        underwater_pct=underwater_days / span_days if span_days else 0.0,
-        underwater_days=underwater_days,
-        span_days=span_days,
-        top5=[episode["depth"] for episode in top5_eps],
-        peak_at_episode=[peaks[episode["trough_i"]] for episode in top5_eps],
+        upi=ann_ret * 100 / ulcer if ulcer else NAN,
+        recovery=total / abs(maxdd_pct) if maxdd_pct else NAN,
+        profit_factor=gross_win / gross_loss if gross_loss else NAN,
+        **drawdown,
         trades=trade_stats,
         max_win_date=best_t.exit if best_t else None,
         max_loss_date=worst_t.exit if worst_t else None,
@@ -429,14 +433,13 @@ def analyze(
         cost_model=cost_model,
         initial_source=initial_source,
         exposure=sum(1 for qty in account.net_qty if not is_zero(qty)) / n_bars,
-        var95=quantile(rets, 0.05),
-        var99=quantile(rets, 0.01),
+        var95=var95,
+        var99=var99,
         cvar95=cvar(rets, 0.05),
         cvar99=cvar(rets, 0.01),
         skew=skew,
         kurt=kurt,
-        tail=abs(quantile(rets, 0.95)) / abs(quantile(rets, 0.05))
-        if quantile(rets, 0.05) else float("nan"),
+        tail=abs(quantile(rets, 0.95)) / abs(var95) if var95 else NAN,
         pos_months=sum(1 for r in monthly.values() if r > 0),
         best_m=max(monthly.values()),
         worst_m=min(monthly.values()),
@@ -468,16 +471,9 @@ def benchmark_daily_returns(performance):
     """Align benchmark returns with the strategy's session-ending values."""
     if not performance.benchmark_equity:
         return []
-    day_index = {}
-    for index, dt in enumerate(performance.dates):
-        day_index[dt.date()] = index
-    equity = [
-        performance.benchmark_equity[day_index[day]] for day in performance.days
-    ]
-    initial = performance.metrics["initial"]
-    returns = [equity[index] / equity[index - 1] - 1 for index in range(1, len(equity))]
-    returns.insert(0, equity[0] / initial - 1)
-    return returns
+    day_index = {dt.date(): index for index, dt in enumerate(performance.dates)}
+    equity = [performance.benchmark_equity[day_index[day]] for day in performance.days]
+    return daily_returns(equity, performance.metrics["initial"])
 
 
 def rolling_analysis(performance, window=126):
@@ -485,26 +481,30 @@ def rolling_analysis(performance, window=126):
     count = len(performance.days)
     result = {"sharpe": [None] * count, "sortino": [None] * count,
               "volatility": [None] * count, "beta": [None] * count}
-    benchmark = benchmark_daily_returns(performance)
+    if count < window:
+        return result
     ppy = performance.metrics["ppy"]
     rf = performance.metrics["rf"] / ppy
     mar = performance.metrics["mar"] / ppy
-    for end in range(window - 1, count):
-        start = end - window + 1
-        sample = performance.returns[start:end + 1]
-        mean, sd, _, _ = moments(sample)
-        downside = downside_deviation(sample, mar)
-        result["sharpe"][end] = (mean - rf) / sd * sqrt(ppy) if sd else None
-        result["sortino"][end] = (mean - mar) / downside * sqrt(ppy) if downside else None
-        result["volatility"][end] = sd * sqrt(ppy)
-        if benchmark:
-            bench = benchmark[start:end + 1]
-            bench_mean = sum(bench) / window
-            bench_var = sum((value - bench_mean) ** 2 for value in bench) / (window - 1)
-            covariance = sum(
-                (a - mean) * (b - bench_mean) for a, b in zip(sample, bench)
-            ) / (window - 1)
-            result["beta"][end] = covariance / bench_var if bench_var else None
+    samples = sliding_window_view(np.asarray(performance.returns, dtype=float), window)
+    mean = samples.mean(axis=1)
+    sd = samples.std(axis=1, ddof=1)
+    downside = np.sqrt((np.minimum(samples - mar, 0.0) ** 2).mean(axis=1))
+
+    def ratio(numerator, denominator):
+        """numerator / denominator, None where the denominator is zero."""
+        return [n / d if d else None for n, d in zip(numerator.tolist(), denominator.tolist())]
+
+    tail = slice(window - 1, count)
+    result["sharpe"][tail] = ratio((mean - rf) * sqrt(ppy), sd)
+    result["sortino"][tail] = ratio((mean - mar) * sqrt(ppy), downside)
+    result["volatility"][tail] = (sd * sqrt(ppy)).tolist()
+    benchmark = benchmark_daily_returns(performance)
+    if benchmark:
+        bench = sliding_window_view(np.asarray(benchmark, dtype=float), window)
+        bench_centered = bench - bench.mean(axis=1, keepdims=True)
+        covariance = ((samples - mean[:, None]) * bench_centered).sum(axis=1) / (window - 1)
+        result["beta"][tail] = ratio(covariance, (bench_centered ** 2).sum(axis=1) / (window - 1))
     return result
 
 
@@ -542,7 +542,7 @@ def eoy_comparison(performance):
         for day, value in zip(performance.days, benchmark):
             benchmark_annual.setdefault(day.year, []).append(value)
         benchmark_annual = {
-            year: math_prod(1 + value for value in values) - 1
+            year: prod(1 + value for value in values) - 1
             for year, values in benchmark_annual.items()
         }
     rows = []

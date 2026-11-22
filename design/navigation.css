@@ -1,0 +1,10 @@
+/* Tabs and in-page section links. */
+.tabs { position: sticky; top: 0; z-index: 3; display: flex; gap: var(--s1); margin: 0 calc(-1 * var(--s6)); padding: 0 var(--s6); border-bottom: 1px solid var(--border); }
+.tab { position: relative; padding: var(--s2) var(--s3); color: var(--muted); }
+.tab:hover { color: var(--strong); }
+.tab[aria-selected="true"] { color: var(--strong); }
+.tab[aria-selected="true"]::after { content: ""; position: absolute; right: var(--s3); bottom: -1px; left: var(--s3); height: 2px; border-radius: 2px; background: var(--accent); }
+.tab kbd { margin-left: var(--s1); opacity: 0.6; }
+.section-nav { display: flex; flex-wrap: wrap; gap: var(--s1); }
+.section-nav a { padding: 2px var(--s2); border-radius: var(--radius-small); font-size: 12px; color: var(--muted); }
+.section-nav a:hover { background: var(--raised); color: var(--strong); }

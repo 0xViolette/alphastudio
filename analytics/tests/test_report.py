@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -18,7 +19,7 @@ from analytics.report import (
     write_trade_log,
 )
 
-from .fixtures import account_bars
+from .fixtures import account_bars, engine_result
 
 
 def report_result():
@@ -34,7 +35,8 @@ def report_result():
         cost_model="fixture costs",
     )
     return SimpleNamespace(
-        chart_bars=bars,
+        backtest=engine_result(bars, mark=[bar.close for bar in bars], wide=[1e9] * len(bars)),
+        bars=bars,
         account=replay(bars, 10_000),
         performance=performance,
     )
@@ -73,8 +75,8 @@ class ReportTests(unittest.TestCase):
         payload = chart_payload(result)
         self.assertFalse(payload["showCandles"])
         self.assertEqual(payload["candles"], [])
-        self.assertEqual(len(payload["equity"]), len(result.chart_bars))
-        self.assertEqual(len(payload["drawdown"]), len(result.chart_bars))
+        self.assertEqual(len(payload["equity"]), len(result.bars))
+        self.assertEqual(len(payload["drawdown"]), len(result.bars))
 
         content = build_report(result.performance)
         with tempfile.TemporaryDirectory() as tmp:
@@ -84,9 +86,15 @@ class ReportTests(unittest.TestCase):
         decoded = decode_chart(output)
         self.assertFalse(decoded["showCandles"])
         self.assertIn("LightweightCharts", output)
-        self.assertIn("Zoom in", output)
+        self.assertIn("Log scale", output)
         self.assertIn("Fullscreen", output)
-        self.assertIn("summary-cards", output)
+        self.assertIn('id="report"', output)
+        # the page is styled by the design kit: its tokens, fonts and chart theme
+        self.assertIn("--series-1", output)
+        self.assertIn("data:font/woff2;base64,", output)
+        self.assertIn("function chartOptions", output)
+        self.assertNotIn("@import", output)
+        self.assertNotIn("export function", output)
         self.assertNotIn("data:image", output)
         self.assertNotIn("https://unpkg.com", output)
 
@@ -94,13 +102,11 @@ class ReportTests(unittest.TestCase):
         result = report_result()
         payload = chart_payload(result, include_candles=True)
         self.assertTrue(payload["showCandles"])
-        self.assertEqual(len(payload["candles"]), len(result.chart_bars))
+        self.assertEqual(len(payload["candles"]), len(result.bars))
         self.assertEqual(len(payload["markers"]), 4)
         self.assertTrue(payload["fills"])
 
     def test_trade_log_uses_actual_fee_without_recalculation(self):
-        from datetime import datetime
-
         entries = [{
             "timestamp": datetime(2024, 1, 1),
             "action": "OPEN",

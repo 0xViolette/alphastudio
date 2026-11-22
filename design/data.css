@@ -1,0 +1,57 @@
+/* Tables, stat cards, status marks, badges, insights, ladders and skeletons. */
+.table-scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 4px var(--s2); text-align: left; border-bottom: 1px solid var(--grid); }
+thead th { font-size: 12px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+td.num, th.num { text-align: right; }
+tbody tr:last-child > * { border-bottom: 0; }
+tr.sub th { padding-left: var(--s4); font-weight: 400; color: var(--muted); }
+.stats th { width: 42%; font-weight: 400; }
+.stats td.note { font-size: 12px; color: var(--muted); }
+td.best { background: color-mix(in srgb, var(--positive) 14%, transparent); font-weight: 600; }
+th.sortable { cursor: pointer; user-select: none; }
+th.sortable:hover { color: var(--strong); }
+tr.clickable { cursor: pointer; }
+tr.clickable:hover { background: var(--raised); }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: var(--s2); }
+.card { display: flex; flex-direction: column; gap: 2px; padding: var(--s3); }
+.card-label { font-size: 12px; color: var(--muted); }
+.card-value { font: 500 18px var(--mono); font-variant-numeric: tabular-nums; color: var(--strong); }
+.card-value.positive { color: var(--positive); }
+.card-value.negative { color: var(--negative); }
+.card-value.warn { color: var(--warning); }
+.card-note { font-size: 11px; color: var(--muted); }
+
+.status { display: inline-flex; align-items: center; gap: var(--s1); font-size: 11px; }
+.status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+.status.running::before, .status.queued::before { background: var(--warning); animation: pulse 1.2s ease-in-out infinite; }
+.status.done::before { background: var(--positive); }
+.status.failed::before { background: var(--negative); }
+@keyframes pulse { 50% { opacity: 0.3; } }
+
+.skeleton { border-radius: var(--radius); background: linear-gradient(90deg, var(--raised), var(--glass), var(--raised)); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+.skeleton.small { height: 72px; }
+.skeleton.medium { height: 180px; }
+.skeleton.large { height: 300px; }
+
+.heat-positive { background: color-mix(in srgb, var(--positive) var(--heat), transparent); }
+.heat-negative { background: color-mix(in srgb, var(--negative) var(--heat), transparent); }
+
+.badge { display: inline-block; padding: 1px var(--s2); border: 1px solid currentColor; border-radius: var(--radius-small); font-size: 12px; font-weight: 600; }
+.badge.positive { color: var(--positive); }
+.badge.negative { color: var(--negative); }
+.badge.warn, .badge.neutral { color: var(--warning); }
+.insight { padding: var(--s1) var(--s3); border-left: 2px solid var(--border); }
+.insight.positive { border-color: var(--positive); }
+.insight.negative { border-color: var(--negative); }
+.insight.warn { border-color: var(--warning); }
+.insight h3 { color: var(--strong); }
+.insight p { margin-top: var(--s1); font-size: 12px; }
+.ladder { display: grid; grid-template-columns: 1fr auto; gap: 2px var(--s3); font-size: 12px; }
+.ladder-bar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--raised); }
+.ladder-bar i { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
+.ladder-bar i.positive { background: var(--positive); }
+.ladder-bar i.negative { background: var(--negative); }
+.ladder-bar i.warn { background: var(--warning); }

@@ -1,0 +1,26 @@
+/* Chart hosts, readouts, legends and SVG plots. */
+.chart-box { position: relative; }
+.chart { position: relative; width: 100%; height: 280px; }
+.chart.tall { height: calc(100vh - 250px); min-height: 520px; }
+.chart.short { height: 200px; }
+.chart-box:fullscreen { padding: var(--s3); background: var(--bg); }
+.chart-box:fullscreen .chart { height: calc(100vh - 80px); }
+.readout { position: absolute; top: var(--s1); left: var(--s1); z-index: 2; display: flex; flex-wrap: wrap; gap: 2px var(--s3); max-width: 75%; padding: 2px var(--s2); border-radius: var(--radius-small); font: 11px var(--mono); pointer-events: none; }
+.readout:empty { display: none; }
+.readout i { display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 2px; }
+.chart-tools { display: flex; align-items: center; justify-content: flex-end; gap: var(--s2); margin-bottom: var(--s2); }
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); font-size: 12px; color: var(--muted); }
+.legend-group { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); }
+.legend-item { display: inline-flex; align-items: center; gap: var(--s1); }
+.legend-item i { width: 10px; height: 3px; border-radius: 2px; }
+.legend button { padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
+.legend button:hover { color: var(--strong); }
+.legend button[aria-pressed="false"] { opacity: 0.35; }
+
+svg.distribution { width: 100%; height: 220px; color: var(--muted); }
+
+.plot { display: block; width: 100%; height: auto; }
+.plot-grid { stroke: var(--grid); }
+.plot-label { fill: var(--muted); font: 11px var(--mono); }
+.figure { margin: 0; }
+.figure figcaption { font-size: 12px; }

@@ -6,7 +6,10 @@ import random
 import struct
 import subprocess
 import sys
-import tempfile
+
+import numpy as np
+
+from . import columns
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(ROOT, "_build", "default", "research", "strategies", "chandelier.exe")
@@ -160,119 +163,94 @@ def reference(bars, bpv=BPV, equity=EQUITY):
 
 def run_ocaml(bars, cost_argv=None):
     """Returns (names, probes, ohlc, filled, stderr): probes is a dict of
-    name -> [float] over the probe block of the CSV report (empty cell = nan),
-    ohlc the parsed Open/High/Low/Close columns, filled a per-bar flag."""
+    name -> [float] of the strategy's observations (missing = nan), ohlc the
+    Open/High/Low/Close per bar, filled a per-bar flag."""
     if not os.path.exists(EXE):
         sys.exit(f"missing {EXE} — run: dune build research/strategies/chandelier.exe")
     blob = b"".join(struct.pack("<qdddd", *b) for b in bars)
-    with tempfile.NamedTemporaryFile(delete=False) as f:
-        f.write(blob)
-        path = f.name
-    try:
-        with open(path, "rb") as f:
-            proc = subprocess.run(
-                [EXE] + list(cost_argv or []),
-                stdin=f,
-                capture_output=True,
-                text=True,
-            )
-    finally:
-        os.unlink(path)
+    proc = subprocess.run([EXE, "backtest", "--binary", *(cost_argv or [])], input=blob, capture_output=True)
     if proc.returncode != 0:
-        sys.exit(f"OCaml exited {proc.returncode}: {proc.stderr}")
+        sys.exit(f"OCaml exited {proc.returncode}: {proc.stderr.decode(errors='replace')}")
+    data, _ = columns.read(proc.stdout)
+    names = [name[4:] for name in data if name.startswith("obs.")]
+    probes = {name: data[f"obs.{name}"].tolist() for name in names}
+    ohlc = np.column_stack([data[k] for k in ("open", "high", "low", "close")]).tolist()
+    filled = [False] * len(data["close"])
+    for bar in data["fill.bar"].astype(int).tolist():
+        filled[bar] = True
+    return names, probes, ohlc, filled, proc.stderr.decode(errors="replace").strip()
 
-    nan = float("nan")
-    lines = proc.stdout.strip().splitlines()
-    header = None
-    for ln in lines:
-        parts = ln.split(",")
-        if "Date" in parts and "event" in parts:
-            header = parts
-            lines = lines[lines.index(ln):]
-            break
-    if header is None:
-        sys.exit("no CSV header in strategy output")
-    start = header.index("Close") + 1
-    idx_event = header.index("event")
-    names = header[start:idx_event]
-    probes = {name: [] for name in names}
-    ohlc, filled = [], []
-    for line in lines[1:]:
-        vals = line.split(",")
-        for j, name in enumerate(names):
-            probes[name].append(float(vals[start + j]) if vals[start + j] else nan)
-        ohlc.append([float(vals[j]) for j in (2, 3, 4, 5)])
-        filled.append("filled" in vals[idx_event])
-    return names, probes, ohlc, filled, proc.stderr.strip()
+
+def _ohlc_problems(bars, ohlc):
+    """The report must echo the bars it was fed (cells are %.10g rounded)."""
+    return [
+        f"OHLC MISMATCH bar {i + 1}: ocaml={row} input={bar[1:5]}"
+        for i, (bar, row) in enumerate(zip(bars, ohlc))
+        if any(abs(want - got) > 1e-9 * max(abs(want), 1.0) for want, got in zip(bar[1:5], row))
+    ]
+
+
+def _column_diff(name, observed, expected, limit):
+    """Compare a probe with its reference over the first `limit` bars:
+    (worst relative difference, mismatch messages)."""
+    worst, problems = 0.0, []
+    for i, (got, want) in enumerate(zip(observed[:limit], expected[:limit])):
+        want = math.nan if want is None else want
+        if math.isnan(got) and math.isnan(want):
+            continue
+        if math.isnan(got) != math.isnan(want):
+            problems.append(f"PENDING MISMATCH {name} bar {i + 1}: ocaml={got} py={want}")
+            continue
+        rel = abs(got - want) / max(abs(want), 1e-12)
+        worst = max(worst, rel)
+        if rel > 1e-9:
+            problems.append(f"VALUE MISMATCH {name} bar {i + 1}: ocaml={got} py={want}")
+    return worst, problems
+
+
+def _first_present(column):
+    """1-based number of the first bar that has a value, or None."""
+    return next((i + 1 for i, v in enumerate(column) if v is not None and not math.isnan(v)), None)
 
 
 def check_signals(config):
-    cfg = config
     bars = gen_bars()
-    names, probes, ohlc, filled, stderr = run_ocaml(bars, cfg.argv())
-    ref = reference(bars, cfg.lot_size, cfg.initial_balance)
+    names, probes, ohlc, filled, stderr = run_ocaml(bars, config.argv())
+    ref = reference(bars, config.lot_size, config.initial_balance)
 
     print(f"data: {len(bars)} synthetic bars (seed={SEED}); OCaml: {stderr}")
     print(f"price range: close {min(b[4] for b in bars):.2f} .. {max(b[4] for b in bars):.2f}\n")
 
-    nan = float("nan")
-    mismatches = 0
-
-    # the report must echo the bars it was fed (cells are %.10g rounded)
-    for i, (bar, row) in enumerate(zip(bars, ohlc)):
-        if any(
-            abs(want - got) > 1e-9 * max(abs(want), 1.0)
-            for want, got in zip(bar[1:5], row)
-        ):
-            mismatches += 1
-            if mismatches < 5:
-                print(f"  OHLC MISMATCH bar {i+1}: ocaml={row} input={bar[1:5]}")
+    problems = _ohlc_problems(bars, ohlc)
     print(f"{'signal':<14} {'1st present bar':>15} {'expected':>9} {'last value':>14} {'max rel diff':>12}")
     first_fill = next((i for i, f in enumerate(filled) if f), len(bars))
-    skipped = [n for n in names if n in FILL_DEPENDENT]
+    skipped = [name for name in names if name in FILL_DEPENDENT]
     worst_rel, worst = 0.0, None
     for name in names:
-        if name in FILL_DEPENDENT:
+        if name in skipped:
             print(f"{name:<14} {'-':>15} {'-':>9} {'-':>14} {'skipped':>12}  (needs ledger)")
             continue
-        oc = probes[name]
-        py = ref[name]
+        observed = probes[name]
         # sizing reads Account.realised_pnl, so the reference is only valid flat
         limit = first_fill if name == "tradecon" else len(bars)
-        first_oc = next((i + 1 for i, v in enumerate(oc) if not math.isnan(v)), None)
-        first_py = next((i + 1 for i, v in enumerate(py) if v is not None), None)
-        col_rel = 0.0
-        for i, (a, b) in enumerate(zip(oc, py)):
-            if i >= limit:
-                break
-            b = nan if b is None else b
-            if math.isnan(a) and math.isnan(b):
-                continue
-            if math.isnan(a) != math.isnan(b):
-                mismatches += 1
-                if mismatches < 5:
-                    print(f"  PENDING MISMATCH {name} bar {i+1}: ocaml={a} py={b}")
-                continue
-            rel = abs(a - b) / max(abs(b), 1e-12)
-            col_rel = max(col_rel, rel)
-            if rel > 1e-9:
-                mismatches += 1
-                if mismatches < 5:
-                    print(f"  VALUE MISMATCH {name} bar {i+1}: ocaml={a} py={b}")
-        if col_rel > worst_rel:
-            worst_rel, worst = col_rel, (name, limit, None, None)
-        flag = "" if first_oc == first_py else "  <-- WARMUP MISMATCH"
+        rel, column_problems = _column_diff(name, observed, ref[name], limit)
+        problems += column_problems
+        if rel > worst_rel:
+            worst_rel, worst = rel, name
+        first_ocaml, first_py = _first_present(observed), _first_present(ref[name])
+        flag = "" if first_ocaml == first_py else "  <-- WARMUP MISMATCH"
         if name == "tradecon":
             flag += f"  (checked bars 1..{limit}, flat)"
-        last = oc[limit - 1] if limit else nan
-        print(f"{name:<14} {str(first_oc):>15} {str(first_py):>9} {last:>14.4f} {col_rel:>12.2e}{flag}")
+        last = observed[limit - 1] if limit else math.nan
+        print(f"{name:<14} {str(first_ocaml):>15} {str(first_py):>9} {last:>14.4f} {rel:>12.2e}{flag}")
 
     print()
     if skipped:
         print(f"position-dependent probes not replayed: {', '.join(skipped)}\n")
-    if mismatches:
-        print(f"RESULT: {mismatches} mismatch(es); worst rel diff {worst_rel:.3e} at {worst}")
+    for problem in problems[:4]:
+        print(f"  {problem}")
+    if problems:
+        print(f"RESULT: {len(problems)} mismatch(es); worst rel diff {worst_rel:.3e} at {worst}")
         sys.exit(1)
     print(f"RESULT: all {first_fill} flat bars x {len(names) - len(skipped)} probes match "
           f"(worst rel diff {worst_rel:.3e})")
-

@@ -1,0 +1,13 @@
+export const MONTHS: string[];
+export function percent(value: number, digits?: number): string;
+export function tone(sign: number | null | undefined): string;
+export function textTone(text: string | number): string;
+export function el(tag: string, className?: string, text?: string | number): HTMLElement;
+export function panel(title: string, options?: { hint?: string; id?: string }): { section: HTMLElement; body: HTMLElement };
+type Row = { label: string; value: string; note: string; sign: number | null; sub?: boolean };
+export function cards(rows: Row[]): HTMLElement;
+export function stats(rows: Row[]): HTMLElement;
+export function dataTable(headers: string[], rows: (string | number)[][], align?: boolean[]): HTMLElement;
+type Monthly = { values: { year: number; month: number; value: number }[]; annual: { year: number; value: number }[] };
+export function monthlyGrid(data: Monthly, points?: boolean): HTMLElement;
+export function distribution(bins: { x: number; count: number; density: number }[], label: string): HTMLElement | SVGElement;
