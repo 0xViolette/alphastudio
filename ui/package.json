@@ -1,0 +1,19 @@
+{
+  "name": "alphastudio-ui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "@solidjs/web": "^2.0.4",
+    "lightweight-charts": "^5.3.0",
+    "solid-js": "^2.0.4"
+  },
+  "devDependencies": {
+    "@solidjs/vite-plugin": "^3.0.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0"
+  }
+}
