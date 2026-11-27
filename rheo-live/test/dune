@@ -1,0 +1,4 @@
+(tests
+ (names test_engine test_parity test_safety)
+ (modules scenario test_engine test_parity test_safety)
+ (libraries rheo-trading rheo-live))
