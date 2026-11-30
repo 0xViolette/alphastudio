@@ -49,3 +49,16 @@
 /auth_data.db
 /*.txt
 /research/analysis/*.csv
+nubra/
+*html
+
+# Local issue tracker (mattpocock skills)
+.scratch/
+
+# Live run state: event logs and recorded ticks
+/live/
+
+# Analytics UI: dependencies and build output
+/ui/node_modules/
+/analytics/ui_dist/
+!/ui/index.html
