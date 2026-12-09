@@ -3,6 +3,8 @@
 Per one-minute row, the synthetic price is strike + call - put. With
 ``--ohlc extrema`` a minute's high is strike + call high - put low and its low
 strike + call low - put high; with ``--ohlc close`` only the closes are used.
+``--ohlc close-signal`` writes both: orders fill against the extrema path,
+while the strategy is stepped with the bar built from closes.
 Minutes are bucketed into clock-aligned 30-minute bars labelled by their end.
 
 The held contract is the front month until the roll before each monthly
@@ -32,6 +34,7 @@ WEEK = timedelta(days=7)
 QUOTE_LOOKBACK_MINUTES = 30  # how far back a roll looks for the last option quote
 
 SEGMENT = struct.Struct("<BQddddddd")
+SPLIT = struct.Struct("<BQddddddddddd")
 ROLL = struct.Struct("<BQdddddd")
 CLOSE = struct.Struct("<BQ")
 
@@ -183,7 +186,12 @@ def unix(dt):
     return int(dt.replace(tzinfo=IST).timestamp())
 
 
-def emit(out, bars, front, nxt, rolls, extrema):
+def segment_ohlc(segment, extrema):
+    prices = [synthetic_minute(m, extrema) for _, m, _ in segment]
+    return prices[0][0], max(p[1] for p in prices), min(p[2] for p in prices), prices[-1][3]
+
+
+def emit(out, bars, front, nxt, rolls, ohlc):
     roll_at = {roll: expiry for roll, expiry in rolls}
     for end in sorted(bars):
         items = bars[end]
@@ -198,21 +206,20 @@ def emit(out, bars, front, nxt, rolls, extrema):
                 exit_legs = legs_at(front, roll)
                 entry_legs = legs_at(nxt, roll + timedelta(minutes=1))
                 out.write(ROLL.pack(2, unix(roll), *exit_legs, *entry_legs))
-            prices = [synthetic_minute(m, extrema) for _, m, _ in segment]
             calls, puts, strike = segment[-1][1]
-            call, put = calls[3], puts[3]
-            out.write(SEGMENT.pack(
-                1, unix(end),
-                prices[0][0], max(p[1] for p in prices), min(p[2] for p in prices), prices[-1][3],
-                call, put, strike,
-            ))
+            legs = (calls[3], puts[3], strike)
+            if ohlc == "close-signal":
+                path, signal = segment_ohlc(segment, True), segment_ohlc(segment, False)
+                out.write(SPLIT.pack(4, unix(end), *path, *signal, *legs))
+            else:
+                out.write(SEGMENT.pack(1, unix(end), *segment_ohlc(segment, ohlc == "extrema"), *legs))
         out.write(CLOSE.pack(3, unix(end)))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--ohlc", choices=("close", "extrema"), default="extrema")
-    parser.add_argument("--roll-sessions-before", type=int, default=0)
+    parser.add_argument("--ohlc", choices=("close", "extrema", "close-signal"), default="extrema")
+    parser.add_argument("--roll-sessions-before", type=int, default=1)
     parser.add_argument("--roll-time", default="15:20", help="HH:MM IST")
     parser.add_argument("--front", type=Path, default=FRONT_CSV)
     parser.add_argument("--next", type=Path, default=NEXT_CSV)
@@ -234,7 +241,7 @@ def main():
     bars = build_bars(front, nxt, rolls)
     out = sys.stdout.buffer
     try:
-        emit(out, bars, front, nxt, rolls, args.ohlc == "extrema")
+        emit(out, bars, front, nxt, rolls, args.ohlc)
         out.flush()
     except BrokenPipeError:
         pass

@@ -1,4 +1,6 @@
 (library
  (name rheoLive)
  (public_name rheo-live)
- (libraries rheo-trading yojson unix))
+ (libraries rheo-trading yojson ppx_yojson_conv_lib)
+ (preprocess
+  (pps ppx_yojson_conv)))

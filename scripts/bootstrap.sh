@@ -13,6 +13,8 @@ eval "$(opam env --switch=.)"
 opam install --yes --switch=. \
     dune.3.24.2 \
     ocamlformat.0.29.0 \
+    ptime \
+    yojson \
     merlin \
     ocaml-lsp-server
 

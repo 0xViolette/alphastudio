@@ -3,7 +3,7 @@ let strategy (module S : RheoTrading.Strategy.S) =
   let open S.Ops in
   let echannel = 10 in
   let risk = 0.0035 in
-  let leverage = 5.0 in
+  let leverage = 2.0 in
   let atrgunak = 2. in
   let ma = 65 in
   let atrbars = 20 in
@@ -32,13 +32,20 @@ let strategy (module S : RheoTrading.Strategy.S) =
       (value_when entered_trade atr)
       (delay 50 atr)
   in
-  let bullish = close > mov and bearish = close < mov in
+  let bullish = close > mov
+  and bearish = close < mov in
   let trail_mult = 2.0 in
   let trail_n = 22 in
   let chand_l = Ta.highest trail_n high - (!trail_mult * atr) in
   let chand_s = Ta.lowest trail_n low + (!trail_mult * atr) in
-  exit_long "TRL" (Stop chand_l) (Position.is_long && Position.entry_price > se);
-  exit_short "TRS" (Stop chand_s) (Position.is_short && Position.entry_price < le);
+  exit_long
+    "TRL"
+    (Stop chand_l)
+    (Position.is_long && Position.entry_price > se);
+  exit_short
+    "TRS"
+    (Stop chand_s)
+    (Position.is_short && Position.entry_price < le);
   exit_short "LE cover" (Stop le) bullish;
   enter_long "LE" tradecon (Stop le) bullish;
   exit_long "SE cover" (Stop se) bearish;
@@ -52,5 +59,6 @@ let strategy (module S : RheoTrading.Strategy.S) =
   observe se "se";
   observe chand_l "chand_l";
   observe chand_s "chand_s"
+;;
 
 let () = Command.run strategy

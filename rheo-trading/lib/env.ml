@@ -10,9 +10,9 @@ module type S = sig
   val lot_size : float signal
 
   module Account : sig
-    val cash : float signal
     (** True cash balance: changes only with realised PnL and fees. Equity also
         includes unrealised PnL. *)
+    val cash : float signal
 
     val realised_pnl : float signal
     val initial_balance : float signal
@@ -33,7 +33,8 @@ module type S = sig
   end
 end
 
-module Make (D : Rheo.Dsl.S) : S with type 'a signal := 'a D.signal = struct
+module Make (D : Rheo.Dsl.S) : S with type 'a signal := 'a D.signal =
+struct
   let open_ : float D.signal = D.input ()
   let high : float D.signal = D.input ()
   let low : float D.signal = D.input ()

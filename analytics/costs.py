@@ -66,6 +66,8 @@ class CostConfig:
     def label(self) -> str:
         if self.preset in {"futures", "synthetic_futures"}:
             return f"{self.preset} (NSE rates as of {schema()['as_of']})"
+        if self.preset == "japan_futures":
+            return f"Nikkei 225 mini (IBKR Japan fixed, checked {schema()['japan_as_of']})"
         return self.preset
 
 

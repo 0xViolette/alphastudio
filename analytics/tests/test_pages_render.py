@@ -66,6 +66,9 @@ class RenderedPageTests(unittest.TestCase):
             dom = self.check(page, panels=10, charts=3)
         self.assertIn('data-theme="midnight"', dom)
         self.assertIn("Theme: Midnight", dom)
+        self.assertIn("Yearly performance", dom)
+        self.assertIn("Profit", dom)
+        self.assertIn(f"{result.performance.metrics['pnl']:+,.0f}", dom)
 
     def test_montecarlo_report_draws(self):
         result = SimpleNamespace(**vars(backtest_result()))

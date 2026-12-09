@@ -8,8 +8,9 @@ from types import SimpleNamespace
 import numpy as np
 
 from analytics.backtest import Bar, Fill
+from analytics.costs import CostConfig
 from analytics.ledger import replay
-from analytics.mc_report import build_payload, write_html
+from analytics.mc_report import _cost_chips, build_payload, write_html
 from analytics.metrics import analyze
 from analytics.montecarlo import (
     MonteCarloConfig,
@@ -62,6 +63,21 @@ def small_config(**overrides):
 
 
 class MonteCarloTests(unittest.TestCase):
+    def test_cost_chips_include_per_contract_fees(self):
+        config = CostConfig(
+            "simple",
+            {"fee_per_order": 0.0, "fee_per_contract": 40.0},
+            100.0,
+            3_000_000.0,
+        )
+        self.assertEqual(
+            _cost_chips(config, "JPY"),
+            [
+                {"label": "Fee", "value": "0 JPY/order"},
+                {"label": "Contract fee", "value": "40 JPY/contract"},
+            ],
+        )
+
     def test_path_metrics_reproduce_report_definitions(self):
         result = fixture_result()
         performance = result.performance
@@ -238,6 +254,23 @@ class MonteCarloTests(unittest.TestCase):
         self.assertAlmostEqual(
             samples["max_dd_amount"][0], (naive_equity - peaks)[worst]
         )
+
+    def test_trade_growth_matches_the_report_and_is_bootstrapped(self):
+        result = fixture_result()
+        analysis = run_montecarlo(result, config=small_config(sensitivity=False))
+        trade = analysis.trade
+        self.assertAlmostEqual(
+            trade["actual_growth"], result.performance.metrics["trade_growth"] * 100.0
+        )
+        growth = [trade["growth"][key] for key in ("p5", "p50", "p95")]
+        self.assertTrue(all(math.isfinite(value) for value in growth))
+        self.assertEqual(growth, sorted(growth))
+        payload = build_payload(
+            analysis, title="t", subtitle="s", meta=[], timings={}, cache_note="none"
+        )
+        table = payload["tables"]["trades"]
+        self.assertEqual(table["columns"][2], "Growth / trade")
+        self.assertTrue(all(len(row) == len(table["columns"]) for row in table["rows"]))
 
     def test_top5_share_uses_only_winning_trades(self):
         trades = [

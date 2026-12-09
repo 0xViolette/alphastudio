@@ -20,6 +20,7 @@ export function Trades(props: { id: string; series: Series }) {
     { label: "Exit price", key: t => t.exitPrice, cell: t => number(t.exitPrice), numeric: true },
     { label: "Points", key: t => t.points, cell: t => number(t.points), numeric: true, toned: true },
     { label: "P&L", key: t => t.pnl, cell: t => number(t.pnl, 0), numeric: true, toned: true },
+    { label: "Cumulative P&L", key: t => t.cumulativePnl, cell: t => number(t.cumulativePnl, 0), numeric: true, toned: true },
     { label: "Bars", key: t => t.exit - t.entry, cell: t => String(t.exit - t.entry), numeric: true },
     { label: "Opened by", key: t => t.opened, cell: t => t.opened },
     { label: "Closed by", key: t => t.closed, cell: t => t.closed },

@@ -1,7 +1,7 @@
 import unittest
 
 from analytics.ledger import replay
-from analytics.metrics import analyze, cagr_of
+from analytics.metrics import analyze, cagr_of, geometric_growth
 
 from .fixtures import account_bars
 
@@ -60,3 +60,19 @@ class CagrTests(unittest.TestCase):
         self.assertAlmostEqual(cagr_of(121.0, 100.0, 2.0), 0.1)
         self.assertEqual(cagr_of(-5.0, 100.0, 2.0), -1.0)
         self.assertEqual(cagr_of(0.0, 100.0, 2.0), -1.0)
+
+
+class GeometricGrowthTests(unittest.TestCase):
+    def test_compounded_mean_and_total_loss(self):
+        self.assertAlmostEqual(geometric_growth([0.1, -0.1]), 0.99 ** 0.5 - 1)
+        self.assertAlmostEqual(geometric_growth([0.21, 0.0]), 0.1)
+        self.assertEqual(geometric_growth([0.5, -1.0]), -1.0)
+        self.assertEqual(geometric_growth([]), 0.0)
+
+    def test_each_trade_is_sized_against_equity_before_entry(self):
+        bars = account_bars()
+        result = analyze(bars, initial=10_000, strategy="f", data="f", cost_model="f")
+        # trades 1 and 2 split the 200 bought on bar 0 (equity before: 10,000);
+        # trade 3 is the short entered on bar 2, after bar 1 closed at 11,975
+        hprs = (1 + 985 / 10_000) * (1 - 515 / 10_000) * (1 + 990 / 11_975)
+        self.assertAlmostEqual(result.metrics["trade_growth"], hprs ** (1 / 3) - 1)

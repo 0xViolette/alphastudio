@@ -48,12 +48,14 @@ function Form(props: { meta: Meta; config?: Config }) {
   const set = (key: string) => (event: { currentTarget: { value: string } }) =>
     setValues(draft => {
       draft[key] = event.currentTarget.value;
+      if (key === "kind" || key === "symbol") draft.costs = "";
     });
   const costs = (): CostMeta =>
     values.kind === "futures"
       ? props.meta.costs.futures[values.symbol || "nifty"]
-      : props.meta.costs[values.kind as "spot" | "synthetic"];
-  const preset = () => values.costs || costs().default_preset;
+      : props.meta.costs[values.kind as "spot" | "synthetic" | "extra"];
+  const preset = () => costs().presets.some(item => item.name === values.costs) ? values.costs : costs().default_preset;
+  const lotSize = () => costs().presets.find(item => item.name === preset())?.lot_size ?? costs().lot_size;
   const knobs = () => costs().knobs.filter(knob => knob.applies_to.includes(preset()));
 
   // Only the settings that apply to the chosen scenario and cost preset.
@@ -100,7 +102,7 @@ function Form(props: { meta: Meta; config?: Config }) {
             {choices => <Select label="Price series" value={values.ohlc ?? ""} options={choices()} onChange={set("ohlc")} />}
           </Show>
           <Show when={values.kind === "synthetic"}>
-            <Field label="Roll sessions before expiry" type="number" min="0" step="1" placeholder="0" value={values.roll_sessions_before} onInput={set("roll_sessions_before")} />
+            <Field label="Roll sessions before expiry" type="number" min="0" step="1" placeholder="1" value={values.roll_sessions_before} onInput={set("roll_sessions_before")} />
           </Show>
           <Select label="Strategy" value={values.strategy} options={props.meta.strategies} onChange={set("strategy")} />
           <Field label="From" type="date" value={values.from_date} onInput={set("from_date")} />
@@ -128,7 +130,7 @@ function Form(props: { meta: Meta; config?: Config }) {
               />
             )}
           </For>
-          <Field label="Lot size" type="number" step="any" min="0" placeholder={String(costs().lot_size)} value={values.lot_size} onInput={set("lot_size")} />
+          <Field label="Lot size" type="number" step="any" min="0" placeholder={String(lotSize())} value={values.lot_size} onInput={set("lot_size")} />
           <Field label="Initial balance" type="number" step="any" min="0" placeholder={String(costs().initial_balance)} value={values.initial_balance} onInput={set("initial_balance")} />
           <Field label="Risk-free rate" type="number" step="any" placeholder="0" value={values.rf} onInput={set("rf")} />
           <Field label="Minimum acceptable return" type="number" step="any" placeholder="0" value={values.mar} onInput={set("mar")} />

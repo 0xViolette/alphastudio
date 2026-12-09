@@ -1,64 +1,37 @@
-# Local OCaml switch and build output
+# OCaml: local switch and build output
 /_opam/
-/_build/
-**/_build/
+_build/
 
-# Python environments and caches
-**/.venv/
-**/__pycache__/
-**/.pytest_cache/
-**/.mypy_cache/
-**/.ruff_cache/
-*.pyc
+# Python: environments and caches
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
-# Credentials
+# Credentials (the Nubra SDK keeps its .env and token stores in nubra/)
 .env
 .env.*
 !.env.example
-**/.env
-**/.env.*
-!**/.env.example
+auth_*.db
+/nubra/
 
-# Generated reports
-/reports/**
-!/reports/
-!/reports/.gitkeep
-!/reports/tearsheets/
-!/reports/tearsheets/.gitkeep
-!/reports/plots/
-!/reports/plots/.gitkeep
-!/reports/trade-logs/
-!/reports/trade-logs/.gitkeep
-
-# Local market data
+# Local data and generated output
 /data/raw/**
 !/data/raw/.gitkeep
-/data/processed/**
-!/data/processed/.gitkeep
-
-# Local Dhan data and caches
-/research/ingest/dhan/data/
-/research/ingest/dhan/.cache/
-
-# Local Kilo plans/state
-/.kilo/
-
-
-
-.DS_Store
-/auth_data.db
-/*.txt
+/reports/**
+!/reports/.gitkeep
+/runs/
 /research/analysis/*.csv
-nubra/
-*html
 
-# Local issue tracker (mattpocock skills)
-.scratch/
+# Dhan ingestion: a local-only project with its own environment and data
+/research/ingest/dhan/
 
-# Live run state: event logs and recorded ticks
-/live/
-
-# Analytics UI: dependencies and build output
-/ui/node_modules/
+# Node: dependencies and build output
+node_modules/
 /analytics/ui_dist/
-!/ui/index.html
+
+# Local tools
+.DS_Store
+.scratch/
+/.kilo/

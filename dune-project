@@ -22,4 +22,4 @@
 
 (package
  (name rheo-live)
- (synopsis "Live runs against a broker"))
+ (synopsis "The strategy process of a live run, and its shadow backtest"))

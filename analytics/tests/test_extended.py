@@ -36,6 +36,7 @@ def extended_fixture():
         returns=returns,
         dates=dates,
         equity=equity_curve(returns),
+        day_equity=equity_curve(returns),
         benchmark_equity=equity_curve(benchmark_returns),
     )
 
@@ -71,6 +72,17 @@ class ExtendedAnalyticsTests(unittest.TestCase):
         self.assertEqual(len(drawdowns), 1)
         self.assertEqual(drawdowns[0]["start"], "2024-01-01")
         self.assertEqual(drawdowns[0]["recovered"], "Open")
+
+    def test_eoy_profit_is_the_change_in_account_equity(self):
+        performance = SimpleNamespace(
+            metrics={"initial": 10_000, "annual": {2023: 0.1, 2024: -500 / 11_000}},
+            days=[datetime(2023, 12, 29).date(), datetime(2024, 12, 31).date()],
+            day_equity=[11_000, 10_500],
+            benchmark_equity=[],
+        )
+        rows = eoy_comparison(performance)
+        self.assertEqual([row["profit"] for row in rows], [1_000, -500])
+        self.assertEqual(sum(row["profit"] for row in rows), 500)
 
     def test_daily_and_monthly_histograms_preserve_counts(self):
         distribution = distribution_analysis(extended_fixture())

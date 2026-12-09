@@ -1,3 +1,14 @@
-(executables
- (names baseline baseline_35 chandelier chandelier_25_3 chandelier_35 chandelier_35_fix smooth)
- (libraries rheo-trading command))
+; one executable per strategy, so adding or editing one never changes another's binary
+
+(executable (name baseline) (modules baseline) (libraries rheo-trading command))
+(executable (name baseline_35) (modules baseline_35) (libraries rheo-trading command))
+(executable (name baseline_scratch) (modules baseline_scratch) (libraries rheo-trading command))
+(executable (name chandelier) (modules chandelier) (libraries rheo-trading command))
+(executable (name chandelier_30_3) (modules chandelier_30_3) (libraries rheo-trading command))
+(executable (name chandelier_35) (modules chandelier_35) (libraries rheo-trading command))
+(executable (name chandelier_35_fix) (modules chandelier_35_fix) (libraries rheo-trading command))
+(executable (name demo_flip) (modules demo_flip) (libraries rheo-trading command))
+(executable (name mean_revert) (modules mean_revert) (libraries rheo-trading command))
+(executable (name smooth) (modules smooth) (libraries rheo-trading command))
+(executable (name temp) (modules temp) (libraries rheo-trading command))
+(executable (name temp2) (modules temp2) (libraries rheo-trading command))

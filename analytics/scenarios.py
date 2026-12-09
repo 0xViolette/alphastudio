@@ -71,9 +71,17 @@ FUTURES_MARKETS = {
         lot_size=20.0,
         default_preset="none",
     ),
+    "jpn225": FuturesMarket(
+        data_path=RAW / "jpn225_2001_2026_30min.csv",
+        data_label="JPN225 30-minute futures (jpn225_2001_2026_30min.csv)",
+        source_timezone="JST",
+        currency="JPY",
+        lot_size=1.0,
+        default_preset="none",
+    ),
 }
 FUTURES_SYMBOLS = tuple(FUTURES_MARKETS)
-OHLC_CHOICES = {"spot": ("full", "close-only"), "synthetic": ("close", "extrema")}
+OHLC_CHOICES = {"spot": ("full", "close-only"), "synthetic": ("close", "extrema", "close-signal")}
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,7 +94,7 @@ class Scenario:
     symbol: str | None = None
     currency: str = "INR"
     emitter_args: tuple[str, ...] = ()
-    roll_sessions_before: int = 0
+    roll_sessions_before: int = 1
 
     @property
     def data_path(self) -> Path:
@@ -99,7 +107,7 @@ class Scenario:
         if self.kind == "spot":
             return f"spot-{self.ohlc}"
         if self.kind == "synthetic":
-            roll = f"-roll-t{self.roll_sessions_before}" if self.roll_sessions_before else ""
+            roll = f"-roll-t{self.roll_sessions_before}" if self.roll_sessions_before != 1 else ""
             return f"synthetic-{self.ohlc}{roll}"
         return self.kind
 
@@ -115,7 +123,7 @@ class ScenarioResult:
     trade_log: list[dict]
 
 
-def make_scenario(kind: str, *, symbol=None, ohlc=None, roll_sessions_before=0) -> Scenario:
+def make_scenario(kind: str, *, symbol=None, ohlc=None, roll_sessions_before=1) -> Scenario:
     if kind == "futures":
         symbol = symbol or "nifty"
         if symbol not in FUTURES_MARKETS:
@@ -133,6 +141,7 @@ def make_scenario(kind: str, *, symbol=None, ohlc=None, roll_sessions_before=0) 
                 "--csv",
                 str(market.data_path),
                 *(("--resample-30m",) if symbol in ("es", "nq") else ()),
+                *(("--skip-invalid",) if symbol == "jpn225" else ()),
                 "--source-timezone",
                 market.source_timezone,
             ),
@@ -151,10 +160,17 @@ def make_scenario(kind: str, *, symbol=None, ohlc=None, roll_sessions_before=0) 
             data_label=f"NIFTY spot 30-minute {ohlc} OHLC",
             ohlc=ohlc,
         )
+    if kind == "extra":
+        return Scenario(
+            kind="extra",
+            emitter=EMITTERS / "spot_nifty_1m_emitter.py",
+            data_paths=(RAW / "nifty50_1min.csv",),
+            data_label="NIFTY spot 1-minute OHLC",
+        )
     if kind == "synthetic":
         ohlc = ohlc or OHLC_CHOICES["synthetic"][0]
         if ohlc not in OHLC_CHOICES["synthetic"]:
-            raise ValueError("synthetic OHLC must be 'close' or 'extrema'")
+            raise ValueError("synthetic OHLC must be 'close', 'extrema' or 'close-signal'")
         if roll_sessions_before < 0:
             raise ValueError("--roll-sessions-before must be non-negative")
         return Scenario(

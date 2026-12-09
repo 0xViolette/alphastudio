@@ -20,6 +20,8 @@ class CliTests(unittest.TestCase):
         self.assertEqual((args.ohlc, args.roll_sessions_before), ("extrema", 1))
         args = parser.parse_args(["report", "futures", "--symbol", "btcusdt"])
         self.assertEqual(args.symbol, "btcusdt")
+        args = parser.parse_args(["report", "extra"])
+        self.assertEqual(args.kind, "extra")
         args = parser.parse_args(["montecarlo", "futures", "--symbol", "ethusdt"])
         self.assertEqual(args.symbol, "ethusdt")
 
@@ -109,7 +111,7 @@ class CliTests(unittest.TestCase):
         from analytics.cli import _wizard
         from analytics.costs import schema, synthetic_schema
 
-        for kind in ("futures", "spot", "synthetic"):
+        for kind in ("futures", "spot", "synthetic", "extra"):
             with self.subTest(kind=kind):
                 args = build_parser().parse_args(["report", kind])
                 meta = synthetic_schema() if kind == "synthetic" else schema()
@@ -130,7 +132,7 @@ class CliTests(unittest.TestCase):
         from analytics.cli import _cost_config
         from analytics.costs import schema
 
-        for symbol, lot_size in (("btcusdt", 1.0), ("ethusdt", 1.0), ("es", 50.0), ("nq", 20.0)):
+        for symbol, lot_size in (("btcusdt", 1.0), ("ethusdt", 1.0), ("es", 50.0), ("nq", 20.0), ("jpn225", 1.0)):
             with self.subTest(symbol=symbol):
                 args = build_parser().parse_args([
                     "report", "futures", "--symbol", symbol,
@@ -144,6 +146,29 @@ class CliTests(unittest.TestCase):
         config = _cost_config(args, schema(), symbol="nifty")
         self.assertEqual(config.preset, "futures")
         self.assertEqual(config.lot_size, 65.0)
+
+    def test_japan_futures_is_jpn225_only_and_selects_mini_defaults(self):
+        from analytics.cli import _cost_config, cost_meta
+        from analytics.costs import schema
+
+        self.assertIn("japan_futures", [item["name"] for item in cost_meta("futures", "jpn225")["presets"]])
+        self.assertNotIn("japan_futures", [item["name"] for item in cost_meta("futures", "nifty")["presets"]])
+        self.assertNotIn("japan_futures", [item["name"] for item in cost_meta("spot")["presets"]])
+
+        args = build_parser().parse_args([
+            "report", "futures", "--symbol", "jpn225", "--costs", "japan_futures",
+        ])
+        config = _cost_config(args, schema(), symbol="jpn225")
+        self.assertEqual(config.preset, "japan_futures")
+        self.assertEqual(config.lot_size, 100.0)
+        self.assertEqual(config.values["japan_fee_per_contract"], 40.0)
+        self.assertIn("IBKR Japan fixed", config.label())
+
+        args = build_parser().parse_args([
+            "report", "futures", "--symbol", "nifty", "--costs", "japan_futures",
+        ])
+        with self.assertRaisesRegex(ValueError, "not available"):
+            _cost_config(args, schema(), symbol="nifty")
 
     def test_bare_invocation_asks_for_mode_and_enters_report_wizard(self):
         with (

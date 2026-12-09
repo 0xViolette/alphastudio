@@ -200,12 +200,12 @@
 
     const tables = add(content, el("div", "grid-2"));
     const hasBenchmark = extended.eoy.some(row => row.benchmark !== null);
-    addPanel(tables, "End-of-year returns", body => body.append(dataTable(
-      hasBenchmark ? ["Year", "Strategy", "Benchmark", "Multiplier", "Won"] : ["Year", "Strategy"],
+    addPanel(tables, "Yearly performance", body => body.append(dataTable(
+      hasBenchmark ? ["Year", "Strategy", "Profit", "Benchmark", "Multiplier", "Won"] : ["Year", "Strategy", "Profit"],
       extended.eoy.map(row => (hasBenchmark
-        ? [row.year, percent(row.strategy), percent(row.benchmark ?? 0), `${(row.multiplier ?? 0).toFixed(2)}×`, row.won ? "Yes" : "No"]
-        : [row.year, percent(row.strategy)])),
-      [false, true, true, true, false],
+        ? [row.year, percent(row.strategy), money(row.profit), percent(row.benchmark ?? 0), `${(row.multiplier ?? 0).toFixed(2)}×`, row.won ? "Yes" : "No"]
+        : [row.year, percent(row.strategy), money(row.profit)])),
+      [false, true, true, true, true, false],
     )));
     if (extended.worstDrawdowns.length) {
       addPanel(tables, "Ten worst drawdowns", body => body.append(dataTable(

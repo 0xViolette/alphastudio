@@ -33,7 +33,7 @@ from .scenarios import (
 )
 
 MC_DEFAULTS = MonteCarloConfig()
-SCENARIOS = ("futures", "spot", "synthetic")
+SCENARIOS = ("futures", "spot", "synthetic", "extra")
 REPORTS = ROOT / "reports"
 
 
@@ -49,7 +49,7 @@ def _add_cost_arguments(parser, meta=None):
     presets = (
         [item["name"] for item in meta["presets"]]
         if meta
-        else ["none", "futures", "synthetic_futures", "simple"]
+        else ["none", "futures", "japan_futures", "synthetic_futures", "simple"]
     )
     parser.add_argument("--costs", choices=presets)
     parser.add_argument("--from", dest="from_date", type=_date)
@@ -98,8 +98,8 @@ def _add_roll_argument(parser):
     parser.add_argument(
         "--roll-sessions-before",
         type=int,
-        default=0,
-        help="synthetic: roll this many sessions before monthly expiry (default 0, expiry day)",
+        default=1,
+        help="synthetic: roll this many sessions before monthly expiry (default 1, as live; 0 is expiry day)",
     )
 
 
@@ -109,7 +109,7 @@ def _add_scenario_arguments(parser):
     parser.add_argument("--symbol", choices=FUTURES_SYMBOLS)
     _add_cost_arguments(parser)
     _add_analysis_arguments(parser)
-    parser.add_argument("--ohlc", choices=("full", "close-only", "close", "extrema"))
+    parser.add_argument("--ohlc", choices=("full", "close-only", "close", "extrema", "close-signal"))
     _add_roll_argument(parser)
     parser.add_argument(
         "--output", type=Path, help="write a self-contained HTML report"
@@ -219,10 +219,14 @@ def cost_meta(kind, symbol=None):
 
 
 def _futures_cost_meta(meta, symbol):
+    result = dict(meta)
+    if symbol != "jpn225":
+        result["presets"] = [
+            item for item in meta["presets"] if item["name"] != "japan_futures"
+        ]
     market = FUTURES_MARKETS.get(symbol) if symbol else None
     if market is None:
-        return meta
-    result = dict(meta)
+        return result
     if market.default_preset is not None:
         result["default_preset"] = market.default_preset
     if market.lot_size is not None:
@@ -305,7 +309,9 @@ def _cost_config(args, meta, *, symbol=None):
             raise ValueError(f"{knob['key']} must be finite and >= {knob['min']:g}")
         values[knob["key"]] = float(value)
 
-    lot_size = args.lot_size if args.lot_size is not None else float(meta["lot_size"])
+    preset_meta = next(item for item in meta["presets"] if item["name"] == preset)
+    default_lot_size = preset_meta.get("lot_size", meta["lot_size"])
+    lot_size = args.lot_size if args.lot_size is not None else float(default_lot_size)
     initial = (
         args.initial_balance
         if args.initial_balance is not None
@@ -333,7 +339,7 @@ def _choose_scenario(args, *, prompt_output=True):
     if interactive and args.kind is None:
         args.kind = _choose("Scenario", SCENARIOS)
     if args.kind is None:
-        raise ValueError("choose futures, spot, or synthetic")
+        raise ValueError("choose futures, spot, synthetic, or extra")
     if interactive:
         _wizard(args, _schema(args.kind), prompt_output=prompt_output)
     return interactive

@@ -67,7 +67,7 @@ class EventTests(unittest.TestCase):
             nxt[dt] = minute(300.0 + m, 50.0, 24000.0)
         rolls = [(day.replace(hour=15, minute=20), day.date())]
         out = io.BytesIO()
-        emitter.emit(out, emitter.build_bars(front, nxt, rolls), front, nxt, rolls, extrema=False)
+        emitter.emit(out, emitter.build_bars(front, nxt, rolls), front, nxt, rolls, ohlc="close")
         records = decode(out.getvalue())
         self.assertEqual([r[0] for r in records], ["segment", "roll", "segment", "close"])
         end = emitter.unix(day.replace(hour=15, minute=30))

@@ -481,19 +481,18 @@ def _trade_table(analysis: MonteCarloAnalysis) -> dict:
         rows.append([
             "Actual realized path",
             pct(trade["actual_total_return"]),
+            pct(trade["actual_growth"], 3),
             pct_plain(trade["actual_max_dd"]),
             "—",
         ])
     if not trade["available"]:
-        rows.append(["Bootstrap unavailable (needs at least two closed trades)", "—", "—", "—"])
+        rows.append(["Bootstrap unavailable (needs at least two closed trades)", "—", "—", "—", "—"])
     else:
-        rows.extend([
-            ["Median", pct(trade["total_return"]["p50"]), pct_plain(trade["max_dd_pct"]["p50"]), pct_plain(trade["p_profit"] * 100, 1)],
-            ["5th percentile", pct(trade["total_return"]["p5"]), pct_plain(trade["max_dd_pct"]["p5"]), "—"],
-            ["95th percentile", pct(trade["total_return"]["p95"]), pct_plain(trade["max_dd_pct"]["p95"]), "—"],
-            ["CVaR95", pct(trade["total_return"]["cvar95"]), pct_plain(trade["max_dd_pct"]["cvar95"]), "—"],
-        ])
-    return _table(["Closed-trade basis", "Total return", "Max drawdown", "P(profit)"], rows)
+        total, growth, drawdown = trade["total_return"], trade["growth"], trade["max_dd_pct"]
+        rows.append(["Median", pct(total["p50"]), pct(growth["p50"], 3), pct_plain(drawdown["p50"]), pct_plain(trade["p_profit"] * 100, 1)])
+        for label, key in (("5th percentile", "p5"), ("95th percentile", "p95"), ("CVaR95", "cvar95")):
+            rows.append([label, pct(total[key]), pct(growth[key], 3), pct_plain(drawdown[key]), "—"])
+    return _table(["Closed-trade basis", "Total return", "Growth / trade", "Max drawdown", "P(profit)"], rows)
 
 
 def _ruin_payload(analysis: MonteCarloAnalysis) -> dict:
@@ -786,6 +785,10 @@ def _cost_chips(config, currency) -> list[dict]:
     if fee is not None:
         value = f"₹{fee:g}" if currency == "INR" else f"{fee:g} {currency}"
         chips.append({"label": "Fee", "value": f"{value}/order"})
+    contract_fee = config.values.get("fee_per_contract")
+    if contract_fee is not None:
+        value = f"₹{contract_fee:g}" if currency == "INR" else f"{contract_fee:g} {currency}"
+        chips.append({"label": "Contract fee", "value": f"{value}/contract"})
     ticks = config.values.get("opt_slip_ticks")
     if ticks is not None:
         chips.append({"label": "Option slip", "value": f"{ticks:g} ticks"})

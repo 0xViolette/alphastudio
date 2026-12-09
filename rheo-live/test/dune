@@ -1,4 +1,5 @@
-(tests
- (names test_engine test_parity test_safety)
- (modules scenario test_engine test_parity test_safety)
- (libraries rheo-trading rheo-live))
+(test
+ (name test_serve)
+ (modules test_serve)
+ (deps %{project_root}/protocol/strategy.golden.ndjson)
+ (libraries rheo-trading rheo-live yojson fixtures))

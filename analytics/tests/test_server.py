@@ -108,6 +108,8 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(record["config"]["ohlc"], "close")
         record = self.call("POST", "backtests", {"kind": "futures", "strategy": "chandelier"})[1]
         self.assertEqual(record["config"]["symbol"], "nifty")
+        record = self.call("POST", "backtests", {"kind": "extra", "strategy": "mean_revert"})[1]
+        self.assertNotIn("ohlc", record["config"])
 
     def test_failed_job_keeps_its_error(self):
         def boom(record):

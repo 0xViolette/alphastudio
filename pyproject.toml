@@ -16,16 +16,22 @@ dependencies = [
     "numpy>=2.5.4",
     "pandas>=3.1.0",
     "polars>=2.1.0",
+    "questionary>=2.1.1",
+    "rich>=15.0.0",
+    "typer>=0.29.3",
 ]
 
 [project.scripts]
 analytics = "analytics.cli:main"
-live = "adapters.cli:main"
+live = "live.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.6,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-module-name = ["analytics", "adapters"]
+module-name = ["analytics", "live", "market"]
 module-root = ""
+
+[tool.ruff]
+line-length = 120

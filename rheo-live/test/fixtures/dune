@@ -1,0 +1,11 @@
+; small strategies for the tests, and an executable that serves any of them
+; to the Python tests: strategies.exe NAME serve|shadow
+(library
+ (name fixtures)
+ (modules fixtures)
+ (libraries rheo-trading))
+
+(executable
+ (name strategies)
+ (modules strategies)
+ (libraries fixtures rheo-live))

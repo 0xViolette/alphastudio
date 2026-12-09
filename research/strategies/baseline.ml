@@ -40,6 +40,9 @@ let strategy (module S : RheoTrading.Strategy.S) =
   enter_long "LE" tradecon (Stop le) bullish;
   exit_long "SE cover" (Stop se) bearish;
   enter_short "SE" tradecon (Stop se) bearish;
+  observe le "le";
+  observe se "se";
+  observe (cond bullish !1. !0.) "bullish";
   observe atr1 "atr1";
   observe atr "atr";
   observe mov "mov";

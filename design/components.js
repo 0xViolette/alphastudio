@@ -9,6 +9,8 @@ export const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "
 
 export const percent = (value, digits = 2) => `${(value * 100).toFixed(digits)}%`;
 
+export const money = value => `${value >= 0 ? "+" : ""}${value.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+
 /** "positive" or "negative" by sign, or "" for none or zero. */
 export const tone = sign => (sign > 0 ? "positive" : sign < 0 ? "negative" : "");
 

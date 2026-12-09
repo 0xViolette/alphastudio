@@ -13,6 +13,10 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(make_scenario("futures").emitter.name, "ohlc_csv_emitter.py")
         self.assertEqual(make_scenario("spot", ohlc="full").emitter.name, "spot_full_ohlc_emitter.py")
         self.assertEqual(make_scenario("spot", ohlc="close-only").emitter.name, "spot_close_only_emitter.py")
+        extra = make_scenario("extra")
+        self.assertEqual(extra.emitter.name, "spot_nifty_1m_emitter.py")
+        self.assertEqual(extra.data_path.name, "nifty50_1min.csv")
+        self.assertEqual(extra.data_label, "NIFTY spot 1-minute OHLC")
         synthetic = make_scenario("synthetic", ohlc="extrema", roll_sessions_before=1)
         self.assertEqual(synthetic.emitter.name, "synthetic_events_emitter.py")
         self.assertEqual(
@@ -30,6 +34,7 @@ class ScenarioTests(unittest.TestCase):
             "ethusdt": ("ETHUSDT_30m_futures.csv", "futures-ethusdt", "UTC", "USDT"),
             "es": ("es.csv", "futures-es", "UTC", "USD"),
             "nq": ("nq.csv", "futures-nq", "UTC", "USD"),
+            "jpn225": ("jpn225_2001_2026_30min.csv", "futures-jpn225", "JST", "JPY"),
         }
         for symbol, (filename, slug, timezone, currency) in expected.items():
             with self.subTest(symbol=symbol):
@@ -43,16 +48,19 @@ class ScenarioTests(unittest.TestCase):
                     "--resample-30m" in scenario.emitter_args,
                     symbol in ("es", "nq"),
                 )
+                self.assertEqual("--skip-invalid" in scenario.emitter_args, symbol == "jpn225")
 
     def test_output_slugs_include_material_variants(self):
         self.assertEqual(make_scenario("futures").slug, "futures")
         self.assertEqual(make_scenario("spot", ohlc="full").slug, "spot-full")
         self.assertEqual(make_scenario("spot", ohlc="close-only").slug, "spot-close-only")
+        self.assertEqual(make_scenario("extra").slug, "extra")
         self.assertEqual(make_scenario("synthetic").slug, "synthetic-close")
         self.assertEqual(make_scenario("synthetic", ohlc="extrema").slug, "synthetic-extrema")
+        self.assertEqual(make_scenario("synthetic", ohlc="close-signal").slug, "synthetic-close-signal")
         self.assertEqual(
-            make_scenario("synthetic", ohlc="extrema", roll_sessions_before=1).slug,
-            "synthetic-extrema-roll-t1",
+            make_scenario("synthetic", ohlc="extrema", roll_sessions_before=0).slug,
+            "synthetic-extrema-roll-t0",
         )
 
     def test_invalid_variant_combinations_are_rejected(self):

@@ -2,7 +2,7 @@ let strategy (module S : RheoTrading.Strategy.S) =
   let open S in
   let open S.Ops in
   let echannel = 10 in
-  let risk = 0.0035 in
+  let risk = 0.0100 in
   let leverage = 2.0 in
   let atrgunak = 2. in
   let ma = 65 in
@@ -33,9 +33,16 @@ let strategy (module S : RheoTrading.Strategy.S) =
   in
   let lx2n = Position.entry_price - (!atrgunak * atr_at_entry) in
   let sx2n = Position.entry_price + (!atrgunak * atr_at_entry) in
-  let bullish = close > mov and bearish = close < mov in
-  exit_long "2NL" (Stop lx2n) (Position.is_long && Position.entry_price > se);
-  exit_short "2NS" (Stop sx2n) (Position.is_short && Position.entry_price < le);
+  let bullish = close > mov
+  and bearish = close < mov in
+  exit_long
+    "2NL"
+    (Stop lx2n)
+    (Position.is_long && Position.entry_price > se);
+  exit_short
+    "2NS"
+    (Stop sx2n)
+    (Position.is_short && Position.entry_price < le);
   exit_short "LE cover" (Stop le) bullish;
   enter_long "LE" tradecon (Stop le) bullish;
   exit_long "SE cover" (Stop se) bearish;
@@ -47,5 +54,6 @@ let strategy (module S : RheoTrading.Strategy.S) =
   observe atr_at_entry "atr_at_entry";
   observe lx2n "lx2n";
   observe sx2n "sx2n"
+;;
 
 let () = Command.run strategy

@@ -56,6 +56,7 @@ def meta() -> dict:
             "futures": {symbol: cost_meta("futures", symbol) for symbol in FUTURES_SYMBOLS},
             "spot": cost_meta("spot"),
             "synthetic": cost_meta("synthetic"),
+            "extra": cost_meta("extra"),
         },
     }
 
@@ -77,7 +78,9 @@ def with_defaults(config: dict, scenario) -> dict:
     so the saved record names what actually ran ("synthetic close")."""
     if scenario.kind == "futures":
         return {**config, "symbol": scenario.symbol}
-    return {**config, "ohlc": scenario.ohlc}
+    if scenario.kind in OHLC_CHOICES:
+        return {**config, "ohlc": scenario.ohlc}
+    return config
 
 
 def submit(config: dict) -> dict:

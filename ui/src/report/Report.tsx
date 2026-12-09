@@ -2,7 +2,7 @@ import { AreaSeries, type IChartApi, type Time } from "lightweight-charts";
 import { For, Show } from "solid-js";
 import type { Report as ReportData, Series } from "../api";
 import { addLine, Chart, percentFormat, seriesColor, wholeFormat } from "../charts";
-import { percent } from "../format";
+import { money, percent } from "../format";
 import { alpha, color } from "../theme";
 import { Cards, DataTable, Panel, Stats } from "../ui";
 import { Distribution } from "./Distribution";
@@ -68,14 +68,14 @@ export function Report(props: { report: ReportData; series: Series }) {
         </Panel>
       </Show>
       <div class="grid-2">
-        <Panel title="End-of-year returns">
+        <Panel title="Yearly performance">
           <DataTable
-            headers={hasBenchmark() ? ["Year", "Strategy", "Benchmark", "Multiplier", "Won"] : ["Year", "Strategy"]}
-            align={[false, true, true, true, false]}
+            headers={hasBenchmark() ? ["Year", "Strategy", "Profit", "Benchmark", "Multiplier", "Won"] : ["Year", "Strategy", "Profit"]}
+            align={[false, true, true, true, true, false]}
             rows={extended().eoy.map(row =>
               hasBenchmark()
-                ? [row.year, percent(row.strategy), percent(row.benchmark ?? 0), `${(row.multiplier ?? 0).toFixed(2)}×`, row.won ? "Yes" : "No"]
-                : [row.year, percent(row.strategy)],
+                ? [row.year, percent(row.strategy), money(row.profit), percent(row.benchmark ?? 0), `${(row.multiplier ?? 0).toFixed(2)}×`, row.won ? "Yes" : "No"]
+                : [row.year, percent(row.strategy), money(row.profit)],
             )}
           />
         </Panel>

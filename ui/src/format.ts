@@ -6,6 +6,9 @@ export const number = (value: number | null | undefined, digits = 2) =>
     ? "—"
     : (Math.abs(value) < 0.5 * 10 ** -digits ? 0 : value).toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
 
+// A signed account amount, without a currency symbol.
+export const money = (value: number) => `${value >= 0 ? "+" : ""}${number(value, 0)}`;
+
 // A quantity: as many decimals as it has, up to four.
 export const quantity = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 4 });
 

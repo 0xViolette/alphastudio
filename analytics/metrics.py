@@ -1,7 +1,7 @@
 """Statistical helpers and account-level performance analysis."""
 
 from dataclasses import dataclass
-from math import exp, isfinite, prod, sqrt
+from math import exp, fsum, isfinite, log1p, prod, sqrt
 from statistics import NormalDist
 
 import numpy as np
@@ -84,6 +84,22 @@ def expected_max_sharpe(trials, var_sharpe):
 def cagr_of(final, initial, years):
     """Compound annual growth; a balance at or below zero is a total loss."""
     return (final / initial) ** (1 / years) - 1 if final > 0 else -1.0
+
+
+def trade_returns(trades, equity, initial):
+    """Each closed trade's P&L as a fraction of the equity before it was entered."""
+    before = [initial, *equity]
+    return [trade.pnl / before[trade.entry_i] for trade in trades]
+
+
+def geometric_growth(returns):
+    """Compounded mean return per period (Vince's geometric mean HPR - 1);
+    a loss of everything in any period is a total loss."""
+    if not returns:
+        return 0.0
+    if min(returns) <= -1:
+        return -1.0
+    return exp(fsum(log1p(r) for r in returns) / len(returns)) - 1
 
 
 def ulcer_index(dd_pct):
@@ -424,6 +440,7 @@ def analyze(
         upi=ann_ret * 100 / ulcer if ulcer else NAN,
         recovery=total / abs(maxdd_pct) if maxdd_pct else NAN,
         profit_factor=gross_win / gross_loss if gross_loss else NAN,
+        trade_growth=geometric_growth(trade_returns(trades, equity, initial)),
         **drawdown,
         trades=trade_stats,
         max_win_date=best_t.exit if best_t else None,
@@ -545,12 +562,19 @@ def eoy_comparison(performance):
             year: prod(1 + value for value in values) - 1
             for year, values in benchmark_annual.items()
         }
+    year_end = {}
+    for day, equity in zip(performance.days, performance.day_equity):
+        year_end[day.year] = equity
     rows = []
+    previous = performance.metrics["initial"]
     for year, strategy_return in sorted(strategy.items()):
+        profit = year_end[year] - previous
+        previous = year_end[year]
         benchmark_return = benchmark_annual.get(year)
         rows.append({
             "year": year,
             "strategy": strategy_return,
+            "profit": profit,
             "benchmark": benchmark_return,
             "multiplier": (1 + strategy_return) / (1 + benchmark_return)
             if benchmark_return is not None and benchmark_return != -1 else None,

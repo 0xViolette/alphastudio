@@ -27,7 +27,7 @@ export type CostMeta = {
   default_preset: string;
   lot_size: number;
   initial_balance: number;
-  presets: { name: string; description: string }[];
+  presets: { name: string; description: string; lot_size?: number }[];
   knobs: CostKnob[];
 };
 
@@ -36,7 +36,7 @@ export type Meta = {
   symbols: string[];
   ohlc: Record<string, string[]>;
   strategies: string[];
-  costs: { futures: Record<string, CostMeta>; spot: CostMeta; synthetic: CostMeta };
+  costs: { futures: Record<string, CostMeta>; spot: CostMeta; synthetic: CostMeta; extra: CostMeta };
 };
 
 export type Monthly = { values: { year: number; month: number; value: number }[]; annual: { year: number; value: number }[] };
@@ -55,7 +55,7 @@ export type Report = {
   extended: {
     dailyTimes: number[];
     rolling: Record<"sharpe" | "sortino" | "volatility" | "beta", (number | null)[]>;
-    eoy: { year: number; strategy: number; benchmark: number | null; multiplier: number | null; won: boolean | null }[];
+    eoy: { year: number; strategy: number; profit: number; benchmark: number | null; multiplier: number | null; won: boolean | null }[];
     worstDrawdowns: { start: string; trough: string; recovered: string; depth: number; days: number }[];
     distributions: { daily: Bin[]; monthly: Bin[] };
     logReturns: { strategy: number[]; benchmark: number[] };
@@ -92,6 +92,7 @@ export type Trade = {
   exitPrice: number;
   points: number;
   pnl: number;
+  cumulativePnl: number;
   opened: string;
   closed: string;
 };

@@ -1,6 +1,6 @@
 """Block-bootstrap Monte Carlo for path-dependent strategies.
 
-The primary simulation resamples whole sessions of 30-minute mark-to-market
+The primary simulation resamples whole sessions of bar-level mark-to-market
 account returns. Whole sessions preserve intraday stop sequences and keep each
 session's overnight gap attached to its bars. Multi-day holds and expiry
 rollovers are retained only within selected blocks; block joins do not replay
@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from datetime import date
 
 import numpy as np
+
+from .metrics import geometric_growth, trade_returns
 
 CHUNK_TARGET_BYTES = 96 * 1024 * 1024
 MAX_CHUNK = 256
@@ -505,6 +507,7 @@ def simulate_trade_paths(
         "terminal": terminal,
         "total_return": terminal / initial - 1.0,
         "cagr": np.power(terminal / initial, 1.0 / years) - 1.0,
+        "growth": np.power(terminal / initial, 1.0 / n) - 1.0,
         "max_dd_pct": max_dd_pct,
         "max_dd_amount": max_dd_amount,
         "longest_underwater": longest,
@@ -876,10 +879,8 @@ def _sensitivity(samples, performance, returns, starts, ends, config, initial, p
 
 def _trade_analysis(trades, equity, config, initial, years) -> dict:
     """Bootstrap of closed-trade returns, next to the trades as they happened."""
-    trade_returns = np.asarray(
-        [trade.pnl / max(float(equity[min(trade.entry_i, len(equity) - 1)]), 1e-12) for trade in trades],
-        dtype=np.float64,
-    )
+    fractions = trade_returns(trades, equity, initial)
+    returns = np.asarray(fractions, dtype=np.float64)
     available = len(trades) >= 2
     analysis = {
         "available": available,
@@ -887,23 +888,26 @@ def _trade_analysis(trades, equity, config, initial, years) -> dict:
         "block": config.trade_block,
         "paths": config.trade_paths if available else 0,
         "total_return": summarize([]),
+        "growth": summarize([]),
         "max_dd_pct": summarize([]),
         "p_profit": float("nan"),
         "actual_total_return": float("nan"),
         "actual_max_dd": float("nan"),
-        "win_rate": float((trade_returns > 0).mean()) if trades else 0.0,
-        "mean": float(trade_returns.mean()) if trades else float("nan"),
-        "std": float(trade_returns.std(ddof=1)) if len(trades) > 1 else 0.0,
+        "actual_growth": float("nan"),
+        "win_rate": float((returns > 0).mean()) if trades else 0.0,
+        "mean": float(returns.mean()) if trades else float("nan"),
+        "std": float(returns.std(ddof=1)) if len(trades) > 1 else 0.0,
         "top5_share": _top5_share(trades),
     }
     if trades:
-        actual = initial * np.cumprod(1.0 + trade_returns)
+        actual = initial * np.cumprod(1.0 + returns)
         peaks = np.maximum(np.maximum.accumulate(actual), initial)
         analysis["actual_total_return"] = float(actual[-1] / initial - 1.0) * 100.0
         analysis["actual_max_dd"] = float((actual / peaks - 1.0).min()) * 100.0
+        analysis["actual_growth"] = geometric_growth(fractions) * 100.0
     if available:
         simulated = simulate_trade_paths(
-            trade_returns,
+            returns,
             block=config.trade_block,
             paths=config.trade_paths,
             seed=config.seed + SEED_TRADES,
@@ -912,6 +916,7 @@ def _trade_analysis(trades, equity, config, initial, years) -> dict:
         )
         analysis.update({
             "total_return": summarize(simulated["total_return"] * 100.0),
+            "growth": summarize(simulated["growth"] * 100.0),
             "max_dd_pct": summarize(simulated["max_dd_pct"] * 100.0),
             "p_profit": float((simulated["total_return"] > 0).mean()),
         })

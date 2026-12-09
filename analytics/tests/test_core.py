@@ -128,7 +128,11 @@ class EmitterTests(unittest.TestCase):
                 "Date,Time,Open,High,Low,Close\n"
                 "01/01/2024,0000,100,110,90,105,999\n"
             )
-            for zone, expected in (("UTC", 1704067200), ("IST", 1704047400)):
+            for zone, expected in (
+                ("UTC", 1704067200),
+                ("IST", 1704047400),
+                ("JST", 1704034800),
+            ):
                 with self.subTest(zone=zone):
                     process = subprocess.run(
                         [
@@ -146,6 +150,39 @@ class EmitterTests(unittest.TestCase):
                         struct.unpack("<Qdddd", process.stdout),
                         (expected, 100.0, 110.0, 90.0, 105.0),
                     )
+
+    def test_ohlc_emitter_skips_invalid_rows_when_requested(self):
+        emitter = ROOT / "research" / "emitters" / "ohlc_csv_emitter.py"
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "fixture.csv"
+            source.write_text(
+                "Date,Time,Open,High,Low,Close,Volume\n"
+                "01/01/2024,0000,100,110,90,105,1\n"
+                "01/01/2024,0030,0,0,0,0,0\n"
+                "01/01/2024,0100,100,90,110,105,1\n"
+                "01/01/2024,0130,105,115,95,110,1\n"
+            )
+            process = subprocess.run(
+                [
+                    sys.executable,
+                    str(emitter),
+                    "--csv",
+                    str(source),
+                    "--source-timezone",
+                    "UTC",
+                    "--skip-invalid",
+                ],
+                check=True,
+                capture_output=True,
+            )
+            self.assertEqual(
+                list(struct.iter_unpack("<Qdddd", process.stdout)),
+                [
+                    (1704067200, 100.0, 110.0, 90.0, 105.0),
+                    (1704072600, 105.0, 115.0, 95.0, 110.0),
+                ],
+            )
+            self.assertIn(b"Skipped 2 invalid OHLC rows", process.stderr)
 
     def test_ohlc_emitter_reads_single_timestamp_column(self):
         emitter = ROOT / "research" / "emitters" / "ohlc_csv_emitter.py"
