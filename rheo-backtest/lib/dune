@@ -1,4 +1,0 @@
-(library
- (name rheoBacktest)
- (public_name rheo-backtest)
- (libraries rheo-trading unix))

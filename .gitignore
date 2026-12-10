@@ -9,14 +9,16 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 
-# Credentials (the Nubra SDK keeps its .env and token stores in nubra/)
+# Credentials (nubra/ has the SDK's .env and token stores, fyers/ the app's keys and the day's token)
 .env
 .env.*
 !.env.example
 auth_*.db
 /nubra/
+/fyers/
 
 # Local data and generated output
+/data/market/
 /data/raw/**
 !/data/raw/.gitkeep
 /reports/**
@@ -35,3 +37,4 @@ node_modules/
 .DS_Store
 .scratch/
 /.kilo/
+/sess

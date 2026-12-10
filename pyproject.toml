@@ -1,7 +1,7 @@
 [project]
 name = "alphastudio"
 version = "0.1.0"
-description = "Add your description here"
+description = "Strategy research, backtesting and live trading for Indian index derivatives"
 readme = "README.md"
 authors = [
     { name = "0xViolette", email = "violettether@gmail.com" }
@@ -30,7 +30,7 @@ requires = ["uv_build>=0.13.6,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-module-name = ["analytics", "live", "market"]
+module-name = ["analytics", "live", "market", "workspace"]
 module-root = ""
 
 [tool.ruff]

@@ -1,0 +1,5 @@
+(test
+ (name test_serve)
+ (modules test_serve)
+ (deps %{project_root}/docs/protocol/strategy.golden.ndjson)
+ (libraries rheo-trading rheo-live yojson fixtures))
