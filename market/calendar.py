@@ -1,6 +1,7 @@
 """Dates and times in IST: sessions, bar boundaries, monthly expiries and
-rollovers. Holidays are never declared: they are seen in history, and a
-rollover due on one happens at the next open.
+rollovers. Holidays are never declared: past ones are seen in history, and the
+operator is asked whether the market is open on the day of the next rollover
+(ADR 0020). A rollover due on a holiday all the same happens at the next open.
 
 A time is unix seconds. A day is a count of days since 1970-01-01 (in IST).
 An expiry is a YYYYMMDD string."""
@@ -9,7 +10,7 @@ from __future__ import annotations
 
 import itertools
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date as Date
 from datetime import datetime, timedelta, timezone
@@ -69,13 +70,36 @@ def weekdays_before(day: int, n: int) -> int:
     return day
 
 
+def trading_day(time: float, is_open: Callable[[float], bool]) -> float:
+    """[time], or the same time on the latest weekday before it that [is_open]."""
+    while not is_open(time):
+        time = at(weekdays_before(day_of(time), 1), (time + IST_OFFSET) % DAY)
+    return time
+
+
 # Sessions and bars ------------------------------------------------------------
 
 @dataclass(frozen=True, slots=True)
 class Session:
-    """Trading hours, as seconds after midnight IST: [opens, closes)."""
+    """Trading hours, as seconds after midnight IST: [opens, closes), the cash market's, and so the index's.
+    F&O trades on past it, to the later close of each change in [f_and_o] from its day. An index contract
+    expiring that day closes at [closes]; not modelled, since a run rolls the day before. A run's header from
+    before F&O's hours were known here has no changes: 15:30 always."""
     opens: float = hm(9, 15)
     closes: float = hm(15, 30)
+    f_and_o: tuple[tuple[int, float], ...] = ()  # (from day, F&O's close), oldest first
+
+    def close(self, day: int) -> float:
+        """When F&O closes on [day], in seconds after midnight IST."""
+        close = self.closes
+        for since, later in self.f_and_o:
+            if day >= since:
+                close = later
+        return close
+
+
+# NSE equity derivatives: to 15:40 from Mon 3 Aug 2026, to 15:45 from Mon 7 Dec 2026 (seen in the option minutes)
+NSE = Session(f_and_o=((day_of_date("20260803"), hm(15, 40)), (day_of_date("20261207"), hm(15, 45))))
 
 
 def in_session(session: Session | None, time: float) -> bool:
@@ -83,11 +107,29 @@ def in_session(session: Session | None, time: float) -> bool:
     if session is None:
         return True
     seconds = (time + IST_OFFSET) % DAY
-    return session.opens <= seconds < session.closes
+    return session.opens <= seconds < session.close(day_of(time))
+
+
+def open_for(session: Session | None, time: float) -> float:
+    """The seconds since the open of [time]'s day, below 0 before it; with no session, the day's."""
+    return (time + IST_OFFSET) % DAY - (0.0 if session is None else session.opens)
+
+
+def cash_closed(session: Session | None, time: float) -> bool:
+    """Whether [time] is in the session but past the cash market's close, when the index no longer moves."""
+    return session is not None and in_session(session, time) and (time + IST_OFFSET) % DAY >= session.closes
 
 
 def closes_at(session: Session | None, time: float) -> float:
     """When the session on [time]'s day closes; with no session, never."""
+    if session is None:
+        return math.inf
+    day = day_of(time)
+    return at(day, session.close(day))
+
+
+def cash_closes_at(session: Session | None, time: float) -> float:
+    """When the cash market closes on [time]'s day; with no session, never."""
     return math.inf if session is None else at(day_of(time), session.closes)
 
 
@@ -96,9 +138,25 @@ def bar_end(bar_seconds: float, time: float) -> float:
     return (math.floor(time / bar_seconds) + 1) * bar_seconds
 
 
+def session_bar_end(session: Session | None, bar_seconds: float, time: float) -> float:
+    """The end of the bar holding [time]. When F&O trades past the cash close, the bar that reaches the cash
+    close runs on to F&O's: 15:00–15:45, so a day keeps its 13 bars (ADR 0021)."""
+    end, cash, close = bar_end(bar_seconds, time), cash_closes_at(session, time), closes_at(session, time)
+    return close if cash < close and end >= cash else min(end, close)
+
+
 def last_bar_end(bar_seconds: float, time: float) -> float:
     """The end of the last bar completed by [time]."""
     return math.floor(time / bar_seconds) * bar_seconds
+
+
+def session_last_bar_end(session: Session | None, bar_seconds: float, time: float) -> float:
+    """The end of the last bar completed by [time]: no bar ends between the cash close and a later F&O close,
+    and the last one ends at F&O's."""
+    end, cash, close = last_bar_end(bar_seconds, time), cash_closes_at(session, time), closes_at(session, time)
+    if cash < close and cash <= end < close:
+        end = last_bar_end(bar_seconds, cash - 1)
+    return max(end, close if close <= time else -math.inf)
 
 
 # Expiries and rollovers -------------------------------------------------------
@@ -124,13 +182,19 @@ def previous_monthly(front: str, sessions: Iterable[int] = ()) -> str:
 
 @dataclass(frozen=True, slots=True)
 class Rolls:
-    """When a position moves off an expiring month: [sessions_before] weekdays before expiry, at
+    """When a position moves off an expiring month: [sessions_before] sessions before expiry, at
     [time_of_day] (seconds after midnight IST). The deadline is that time on expiry day."""
     sessions_before: int = 1
     time_of_day: float = hm(15, 20)
 
-    def time(self, expiry: str) -> float:
-        return at(weekdays_before(day_of_date(expiry), self.sessions_before), self.time_of_day)
+    def time(self, expiry: str, sessions: Sequence[int] = ()) -> float:
+        """The rollover off [expiry], counted in [sessions], the days the market traded, in order; in
+        weekdays when they don't reach back that far, as for an expiry still to come."""
+        day = day_of_date(expiry)
+        before = [d for d in sessions if d < day]
+        if 0 < self.sessions_before <= len(before):
+            return at(before[-self.sessions_before], self.time_of_day)
+        return at(weekdays_before(day, self.sessions_before), self.time_of_day)
 
     def deadline(self, expiry: str) -> float:
         return at(day_of_date(expiry), self.time_of_day)
@@ -141,6 +205,7 @@ class Roll:
     at: float
     deadline: float  # a rollover still without quotes then halts
     expiry: str  # the expiry rolled to
+    confirmed: bool = False  # the operator said the market is open on its day
 
 
 def schedule(rules: Rolls, front: str, expiries: Sequence[str]) -> tuple[Roll, ...]:

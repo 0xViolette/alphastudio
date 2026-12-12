@@ -1,6 +1,6 @@
 """Option leg fees, as the backtest charges them (`Costs.option_leg_fee`).
 
-The rates live once, in the OCaml cost model; `rheo-backtest/costs_schema.json`
+The rates live once, in the OCaml cost model; `rheoverse/rheo-backtest/costs_schema.json`
 is generated from it (a dune rule keeps the two equal) and `load` reads it.
 Only this formula is repeated here, in the same order of operations."""
 
@@ -11,8 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from market.basket import Side
-
-SCHEMA = Path(__file__).resolve().parent.parent / "rheo-backtest" / "costs_schema.json"
+from workspace import COSTS_SCHEMA
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,7 +24,7 @@ class Rates:
     gst: float  # on brokerage, transaction and SEBI charges
 
 
-def load(schema: Path = SCHEMA) -> Rates:
+def load(schema: Path = COSTS_SCHEMA) -> Rates:
     """The cost model's option rates. The only I/O in `market/`."""
     s = json.loads(schema.read_text())
     r = s["rates"]

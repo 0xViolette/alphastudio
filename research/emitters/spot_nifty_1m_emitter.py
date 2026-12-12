@@ -1,22 +1,24 @@
-"""Emit NIFTY spot one-minute OHLC bars without resampling."""
+"""Emit NIFTY spot one-minute OHLC bars of regular sessions, without resampling."""
 
-import csv
 import os
 import struct
 import sys
 from datetime import datetime
-from pathlib import Path
 
-CSV = Path(__file__).resolve().parents[2] / "data" / "raw" / "nifty50_1min.csv"
+import polars as pl
+
+from _spot_ohlc import IST, REGULAR_CLOSE, regular
+from workspace import MARKET
+
+DATA = MARKET / "nse" / "nifty" / "1m" / "candles.parquet"
 STRUCT = struct.Struct("<Qdddd")
 
 
 def emit(source, out):
-    with source.open(newline="") as f:
-        for row in csv.DictReader(f):
-            dt = datetime.fromisoformat(row["datetime"])
-            values = [float(row[key]) for key in ("open", "high", "low", "close")]
-            out.write(STRUCT.pack(int(dt.timestamp()), *values))
+    for row in pl.read_parquet(source, columns=["time", "open", "high", "low", "close"]).iter_rows():
+        at = datetime.fromtimestamp(row[0], IST)
+        if regular(at) and at.time() != REGULAR_CLOSE:  # a minute is labelled by its start: the last is 15:29
+            out.write(STRUCT.pack(*row))
 
 
 def main():
@@ -24,7 +26,7 @@ def main():
         print("Refusing to write binary OHLC to terminal", file=sys.stderr)
         raise SystemExit(2)
     try:
-        emit(CSV, sys.stdout.buffer)
+        emit(DATA, sys.stdout.buffer)
         sys.stdout.buffer.flush()
     except BrokenPipeError:
         devnull = os.open(os.devnull, os.O_WRONLY)

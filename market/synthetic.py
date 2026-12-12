@@ -16,7 +16,7 @@ from market.bars import BarRules
 from market.basket import Basket, BasketFill, Leg, Side
 from market.book import Book
 from market.calendar import Rolls
-from market.history import CatchUp, HistoryRequest
+from market.history import CatchUp, HistoryRequest, LastRoll
 from market.instrument import Instrument, Pair, atm
 
 
@@ -53,7 +53,7 @@ class InstrumentModel[C](Protocol):
         ...
 
     def catch_up(self, front: str, now: float, last: float | None, *, bars: BarRules, rolls: Rolls,
-                 sessions: int) -> tuple[CatchUp, HistoryRequest]:
+                 sessions: int, last_roll: LastRoll | None = None) -> tuple[CatchUp, HistoryRequest]:
         """Warmup (last None) or backfill bars of the series, from history requests."""
         ...
 
@@ -102,6 +102,6 @@ class SyntheticFuture:
         return {} if held is None or units == 0 else {held.call: units, held.put: -units}
 
     def catch_up(self, front: str, now: float, last: float | None, *, bars: BarRules, rolls: Rolls,
-                 sessions: int) -> tuple[CatchUp, HistoryRequest]:
+                 sessions: int, last_roll: LastRoll | None = None) -> tuple[CatchUp, HistoryRequest]:
         return CatchUp.start(front, now, last, bars=bars, rolls=rolls, strike_step=self.strike_step,
-                             sessions=sessions)
+                             sessions=sessions, last_roll=last_roll)

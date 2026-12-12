@@ -2,6 +2,7 @@
 
 import unittest
 
+from market import calendar as cal
 from market.bars import Bar, BarRules, Bars, Tick
 
 T0 = 1_800_000_000  # a bar boundary
@@ -76,10 +77,24 @@ class BarsTest(unittest.TestCase):
         bars, _ = feed(Bars(ALWAYS), Tick(T0 + 1, 100.0, "a"), Tick(T0 + 1801, 90.0, "a"))
         bars = bars.shift(120.0)
         self.assertEqual(bars.open, Bar.point(T0 + 1800, 220.0))
-        self.assertEqual(bars.last.price, 220.0)
-        self.assertEqual(bars.held, (Tick(T0 + 1801, 210.0, "a"),))
+        self.assertEqual(bars.last, Tick(T0 + 1, 220.0, None))  # the contract they came from is no longer traded
+        self.assertEqual(bars.held, (Tick(T0 + 1801, 210.0, None),))
 
     def test_out_of_session_ticks_build_nothing(self):
         late = 1_800_009_000  # 16:00 IST
         bars, offered = feed(Bars(BarRules()), Tick(late, 100.0, "a"))
         self.assertEqual((offered, bars.open), ([False], None))
+
+    def test_the_1500_bar_runs_on_to_the_f_and_o_close(self):
+        day = cal.day_of_date("20261218")
+        bars, offered = feed(Bars(BarRules()), Tick(cal.at(day, cal.hm(15, 29)), 100.0, "a"),
+                             Tick(cal.at(day, cal.hm(15, 30)), 101.0, "a"), Tick(cal.at(day, cal.hm(15, 44)), 99.0, "a"),
+                             Tick(cal.at(day, cal.hm(15, 45)), 98.0, "a"))
+        self.assertEqual(offered, [True, True, True, False])  # 15:45 is past the close
+        self.assertEqual(bars.open, Bar(int(cal.at(day, cal.hm(15, 45))), 100.0, 101.0, 99.0, 99.0))
+
+    def test_the_last_bar_ends_at_each_days_close(self):
+        for date, close in (("20260731", None), ("20261204", "15:40"), ("20261207", "15:45")):  # 15:30 ticks
+            day = cal.day_of_date(date)
+            bars, _ = feed(Bars(BarRules()), Tick(cal.at(day, cal.hm(15, 30)), 100.0, "a"))
+            self.assertEqual(None if bars.open is None else cal.show(bars.ends)[-5:], close, date)

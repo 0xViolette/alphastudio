@@ -9,8 +9,9 @@ came within about a point of the live bars built from every tick, where
 closes alone made bars 13% narrower than live ones. A leg with no candle in a
 minute is flat at its latest close. Minutes before the rollover into the
 front month are back-adjusted by its roll gap, so every bar is in the front
-month's terms. One rollover can be adjusted, so a window that spans two
-starts after the earlier one.
+month's terms: by the gap the run rolled at, if it did (`LastRoll`), else by
+the one between the two months' closes. One rollover can be adjusted, so a
+window that spans two starts after the earlier one.
 
 Catching up is two requests: the index's minute closes over the window, then
 exactly the option legs its minutes need. The window runs to the last whole
@@ -25,7 +26,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from market.bars import Bar, BarRules
-from market.calendar import Rolls, at, bar_end, day_of, in_session, last_bar_end, previous_monthly
+from market.calendar import Rolls, at, cash_closed, day_of, in_session, last_bar_end, previous_monthly, session_bar_end
 from market.instrument import Instrument, Pair, atm
 
 type Closes = Sequence[tuple[float, float]]  # (minute start, close)
@@ -35,7 +36,7 @@ type Candles = Sequence[tuple[float, float, float, float, float]]  # (minute sta
 
 @dataclass(frozen=True, slots=True)
 class HistoryRequest:
-    """Minute closes over [since, until): of [instruments], or of the index when None."""
+    """Minutes over [since, until): candles of [instruments], or the index's closes when None."""
     id: str
     since: float
     until: float
@@ -67,6 +68,14 @@ class Failed:
 
 
 type Progress = Next | Done | Failed
+
+
+@dataclass(frozen=True, slots=True)
+class LastRoll:
+    """The rollover into the front month, as a run made it."""
+    previous: str  # the expiry rolled from
+    at: float  # when the series switched
+    gap: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,16 +115,20 @@ class CatchUp:
     rolls: Rolls
     strike_step: int
     sessions: int
+    last_roll: LastRoll | None = None  # None: worked out from the calendar
     plan: Plan | None = None
 
     @staticmethod
-    def start(front: str, now: float, last: float | None, *, bars: BarRules, rolls: Rolls,
-              strike_step: int, sessions: int) -> tuple[CatchUp, HistoryRequest]:
+    def start(front: str, now: float, last: float | None, *, bars: BarRules, rolls: Rolls, strike_step: int,
+              sessions: int, last_roll: LastRoll | None = None) -> tuple[CatchUp, HistoryRequest]:
+        """The first request: the index's minutes, over enough days to tell which the sessions were. For a
+        backfill that is the week before its last bar, with the sessions a rollover is counted back in."""
         until = last_bar_end(60, now)
-        first = day_of(until) - (sessions * 2 + 7)
-        if last is not None:
-            first = min(first, day_of(last))
-        c = CatchUp(front, at(first, 0), until, last, bars, rolls, strike_step, sessions)
+        if last is None:
+            first = day_of(until) - (sessions * 2 + 7)
+        else:
+            first = day_of(last) - (7 + 2 * rolls.sessions_before)
+        c = CatchUp(front, at(first, 0), until, last, bars, rolls, strike_step, sessions, last_roll)
         return c, HistoryRequest(c.id, c.since, until, None)
 
     @property
@@ -138,8 +151,9 @@ class CatchUp:
             plan = self._plan(reply.index)
             if isinstance(plan, str):
                 return Failed(f"{self.kind}: {plan}")
-            nxt = replace(self, plan=plan)
-            return Next(nxt, HistoryRequest(nxt.id, self.since, self.until, self._legs(plan)))
+            since = at(day_of(min(plan.index)), 0) if self.backfill else self.since
+            nxt = replace(self, plan=plan, since=since)
+            return Next(nxt, HistoryRequest(nxt.id, nxt.since, self.until, self._legs(plan)))
         bars = self._build(self.plan, reply.legs)
         if isinstance(bars, str):
             return Failed(f"{self.kind}: {bars}")
@@ -148,17 +162,17 @@ class CatchUp:
         complete = tuple(b for b in bars if b.timestamp <= self.until)
         return Done(complete, bars[-1] if len(bars) > len(complete) else None)
 
-    def _roll_minute(self, index: dict[float, float], expiry: str) -> float:
-        """The minute a rollover off [expiry] happened: its roll time, or the first minute of
-        history after it (a holiday on the roll day)."""
-        roll = self.rolls.time(expiry)
+    def _roll_minute(self, index: dict[float, float], expiry: str, sessions: Sequence[int]) -> float:
+        """The minute a rollover off [expiry] happened: its roll time on the [sessions] there were, or the
+        first minute of history after it."""
+        roll = self.rolls.time(expiry, sessions)
         minutes = list(index)
         i = bisect.bisect_left(minutes, roll)
         return minutes[i] if i < len(minutes) else roll
 
     def _plan(self, closes: Closes) -> Plan | str:
-        index = {m: v for m, v in sorted(dict(closes).items())
-                 if m < self.until and in_session(self.bars.session, m)}
+        index = self._held_after_cash_close({m: v for m, v in sorted(dict(closes).items())
+                                             if m < self.until and in_session(self.bars.session, m)})
         all_days = sorted({day_of(m) for m in index})
         if self.last is not None:
             days = {d for d in all_days if d >= day_of(self.last)}
@@ -167,12 +181,31 @@ class CatchUp:
         else:
             days = set(all_days[len(all_days) - self.sessions:])
         index = {m: v for m, v in index.items() if day_of(m) in days}
-        previous = previous_monthly(self.front, all_days)
-        earlier = self._roll_minute(index, previous_monthly(previous, all_days))
+        previous = self.last_roll.previous if self.last_roll else previous_monthly(self.front, all_days)
+        earlier = self._roll_minute(index, previous_monthly(previous, all_days), all_days)
         index = {m: v for m, v in index.items() if m >= earlier}
         if not index:
             return "no index history"
-        return Plan(index, previous, self._roll_minute(index, previous))
+        if self.last_roll:
+            roll = last_bar_end(60, self.last_roll.at)  # the minute it happened in is the new month's
+        else:
+            roll = self._roll_minute(index, previous, all_days)
+        return Plan(index, previous, roll)
+
+    def _held_after_cash_close(self, index: dict[float, float]) -> dict[float, float]:
+        """After the cash close the index is frozen but for one late print of its official close, which can
+        be far from its last price: those minutes keep the day's last price before the cash close, as the
+        live engine does, so the strike doesn't jump."""
+        held, last = {}, {}
+        for m, price in index.items():
+            if cash_closed(self.bars.session, m):
+                if day_of(m) not in last:
+                    continue
+                price = last[day_of(m)]
+            else:
+                last[day_of(m)] = price
+            held[m] = price
+        return held
 
     def _legs(self, p: Plan) -> tuple[Instrument, ...]:
         legs = set()
@@ -196,8 +229,8 @@ class CatchUp:
             put = candle_at(series.get(pair.put, {}), minute)
             return None if call is None or put is None else (call, put)
 
-        gap = 0.0
-        if min(p.index) < p.roll <= max(p.index):
+        gap = self.last_roll.gap if self.last_roll else 0.0
+        if self.last_roll is None and min(p.index) < p.roll <= max(p.index):
             index_close = close_at(p.index, p.roll)
             if index_close is None:
                 return f"no index close at the {p.previous} roll"
@@ -214,7 +247,8 @@ class CatchUp:
                 continue
             (co, ch, cl, cc), (po, ph, pl, pc) = legs_then
             k = strike + (gap if expiry == p.previous else 0.0)
-            minute = Bar(int(bar_end(self.bars.seconds, m)), k + co - po, k + ch - pl, k + cl - ph, k + cc - pc)
+            ends = session_bar_end(self.bars.session, self.bars.seconds, m)
+            minute = Bar(int(ends), k + co - po, k + ch - pl, k + cl - ph, k + cc - pc)
             if bars and bars[-1].timestamp == minute.timestamp:
                 last = bars[-1]
                 bars[-1] = Bar(last.timestamp, last.open, max(last.high, minute.high), min(last.low, minute.low),

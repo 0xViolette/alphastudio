@@ -1,4 +1,4 @@
-"""Emit NIFTY ATM synthetic-futures events (protocol/synthetic.md) as binary.
+"""Emit NIFTY ATM synthetic-futures events (docs/protocol/synthetic.md) as binary.
 
 Per one-minute row, the synthetic price is strike + call - put. With
 ``--ohlc extrema`` a minute's high is strike + call high - put low and its low
@@ -18,18 +18,19 @@ Usage:
 
 import argparse
 import calendar
-import csv
 import struct
 import sys
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
-RAW = Path(__file__).resolve().parents[2] / "data" / "raw"
-FRONT_CSV = RAW / "nifty_atm_month1.csv"
-NEXT_CSV = RAW / "nifty_atm_month2.csv"
+import polars as pl
+
+from market import calendar as cal
+from workspace import MARKET
+
+DATA = MARKET / "nse" / "nifty-atm-options" / "1m" / "candles.parquet"
 IST = timezone(timedelta(hours=5, minutes=30))
-REGULAR_CLOSE = time(15, 30)
 WEEK = timedelta(days=7)
 QUOTE_LOOKBACK_MINUTES = 30  # how far back a roll looks for the last option quote
 
@@ -42,26 +43,21 @@ CLOSE = struct.Struct("<BQ")
 EXPIRY_RULES = ((date(2000, 1, 1), 3), (date(2025, 9, 1), 1))
 
 
-def load_minutes(path):
-    """dt -> (call o/h/l/c, put o/h/l/c, strike) for same-strike pairs, and
-    dt -> the index spot the call row carries."""
+def load_minutes(data, month):
+    """dt (IST wall clock) -> (call o/h/l/c, put o/h/l/c, strike) for the
+    month's same-strike pairs, and dt -> the index spot the call row carries."""
     legs = defaultdict(dict)
     spots = {}
-    with path.open(newline="") as f:
-        for row in csv.DictReader(f):
-            day, clock = row["Date"], row["Time"]  # "DD/MM/YYYY" and "HHMM"
-            dt = datetime(
-                int(day[6:10]), int(day[3:5]), int(day[:2]), int(clock[:-2]), int(clock[-2:])
-            )
-            ohlc = tuple(float(row[field]) for field in ("open", "high", "low", "close"))
-            kind = row["option_type"].strip().upper()
-            legs[dt][kind] = (ohlc, float(row["strike"]))
-            if kind == "CALL":
-                spots[dt] = float(row["spot"])
+    columns = ("time", "right", "strike", "spot", "open", "high", "low", "close")
+    for t, right, strike, spot, *ohlc in data.filter(pl.col("month") == month).select(columns).iter_rows():
+        dt = datetime.fromtimestamp(t, IST).replace(tzinfo=None)
+        legs[dt][right] = (tuple(ohlc), strike)
+        if right == "call":
+            spots[dt] = spot
     minutes = {}
     for dt, pair in legs.items():
-        if "CALL" in pair and "PUT" in pair and pair["CALL"][1] == pair["PUT"][1]:
-            minutes[dt] = (pair["CALL"][0], pair["PUT"][0], pair["CALL"][1])
+        if "call" in pair and "put" in pair and pair["call"][1] == pair["put"][1]:
+            minutes[dt] = (pair["call"][0], pair["put"][0], pair["call"][1])
     return minutes, spots
 
 
@@ -122,12 +118,22 @@ def synthetic_minute(minute, extrema):
     return close, close, close, close
 
 
+def close_of(day):
+    """F&O's close on [day]: 15:30, then 15:40 from 3 Aug 2026 and 15:45 from 7 Dec 2026 (market.calendar)."""
+    seconds = cal.NSE.close(cal.day_of_date(f"{day:%Y%m%d}"))
+    return datetime.combine(day, time(int(seconds // 3600), int(seconds % 3600 // 60)))
+
+
 def bar_end(dt, session_end, bars):
     start = dt.replace(minute=(dt.minute // 30) * 30, second=0, microsecond=0)
+    close = close_of(dt.date())
     # a session's final minute on a boundary joins the bar it closes
-    if dt == session_end and dt == start and (dt.time() == REGULAR_CLOSE or start in bars):
+    if dt == session_end and dt == start and (dt == close or start in bars):
         return start
-    return start + timedelta(minutes=30)
+    end = start + timedelta(minutes=30)
+    # the bar that reaches the cash close runs on to a later F&O close (cal.session_bar_end)
+    cash = datetime.combine(dt.date(), time(15, 30))
+    return close if cash <= end and cash < close and dt <= close else end
 
 
 def build_bars(front, nxt, rolls):
@@ -163,8 +169,9 @@ def build_bars(front, nxt, rolls):
 
     bars = defaultdict(list)
     for session in sessions:
-        if session[0][0].time() <= REGULAR_CLOSE:
-            session = [item for item in session if item[0].time() <= REGULAR_CLOSE]
+        close = close_of(session[0][0].date())
+        if session[0][0] <= close:
+            session = [item for item in session if item[0] <= close]
         if not session:
             continue
         end = session[-1][0]
@@ -221,13 +228,13 @@ def main():
     parser.add_argument("--ohlc", choices=("close", "extrema", "close-signal"), default="extrema")
     parser.add_argument("--roll-sessions-before", type=int, default=1)
     parser.add_argument("--roll-time", default="15:20", help="HH:MM IST")
-    parser.add_argument("--front", type=Path, default=FRONT_CSV)
-    parser.add_argument("--next", type=Path, default=NEXT_CSV)
+    parser.add_argument("--data", type=Path, default=DATA, help="the ATM options dataset (month 1 front, 2 next)")
     args = parser.parse_args()
     if sys.stdout.isatty():
         sys.exit("refusing to write binary events to a terminal")
 
-    (front, front_spots), (nxt, nxt_spots) = load_minutes(args.front), load_minutes(args.next)
+    data = pl.read_parquet(args.data)
+    (front, front_spots), (nxt, nxt_spots) = load_minutes(data, 1), load_minutes(data, 2)
     nxt, dropped = drop_mismatched(nxt, nxt_spots, front_spots)
     if dropped:
         print(f"dropped {dropped} next-month minutes whose spot is >2% off the front month's", file=sys.stderr)

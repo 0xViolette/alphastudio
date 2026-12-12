@@ -1,17 +1,29 @@
 """Aggregate regular-session NIFTY spot minutes into 30-minute OHLC bars."""
 
-import csv
 import os
 import struct
 import sys
 from collections import defaultdict
-from datetime import datetime, time, timedelta
-from pathlib import Path
+from datetime import date, datetime, time, timedelta, timezone
 
-CSV = Path(__file__).resolve().parents[2] / "data" / "raw" / "nifty50_1min.csv"
+import polars as pl
+
+from workspace import MARKET
+
+DATA = MARKET / "nse" / "nifty" / "1m" / "candles.parquet"
+IST = timezone(timedelta(hours=5, minutes=30))
 STRUCT = struct.Struct("<Qdddd")
 REGULAR_OPEN = time(9, 15)
 REGULAR_CLOSE = time(15, 30)
+# the weekends NSE held a full or split session on; the data's other weekends are its tests, with made-up prices
+WEEKEND_SESSIONS = {date(2024, 1, 20), date(2024, 3, 2), date(2024, 5, 18), date(2025, 2, 1), date(2026, 2, 1)}
+
+
+def regular(dt):
+    """Whether [dt] is in a regular session. The data also has pre-open, evening and test prints, mostly in
+    2021 and 2022: they were never prices anyone could trade at."""
+    return (REGULAR_OPEN <= dt.time() <= REGULAR_CLOSE
+            and (dt.weekday() < 5 or dt.date() in WEEKEND_SESSIONS))
 
 
 def aggregate(minutes, *, close_only):
@@ -57,18 +69,10 @@ def aggregate(minutes, *, close_only):
 
 def load_bars(*, close_only):
     minutes = []
-    with CSV.open(newline="") as f:
-        for row in csv.DictReader(f):
-            dt = datetime.fromisoformat(row["datetime"])
-            if not REGULAR_OPEN <= dt.time() <= REGULAR_CLOSE:
-                continue
-            minutes.append((
-                dt,
-                float(row["open"]),
-                float(row["high"]),
-                float(row["low"]),
-                float(row["close"]),
-            ))
+    for t, *ohlc in pl.read_parquet(DATA, columns=["time", "open", "high", "low", "close"]).iter_rows():
+        dt = datetime.fromtimestamp(t, IST)
+        if regular(dt):
+            minutes.append((dt, *ohlc))
     return aggregate(minutes, close_only=close_only)
 
 

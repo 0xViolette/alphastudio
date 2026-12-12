@@ -9,7 +9,7 @@ from pathlib import Path
 from market import calendar as cal
 from market.bars import Bar, BarRules
 from market.calendar import Rolls
-from market.history import CatchUp, Done, HistoryReply, Next
+from market.history import CatchUp, Done, HistoryReply, LastRoll, Next
 from market.instrument import Instrument, Pair
 
 FRONT = "20261229"
@@ -41,6 +41,20 @@ def catch_up(sessions=2):
 
 
 class WarmupTest(unittest.TestCase):
+    def test_after_the_cash_close_the_strike_holds_and_the_1500_bar_runs_to_1545(self):
+        index = minutes("20261217", 555, 945) + minutes("20261218", 555, 945)
+        closes = [(m, 25650.0 if cal.cash_closed(cal.NSE, m) and m % 3600 < 1800 else 25810.0) for m in index]
+        now = cal.at(cal.day_of_date("20261218"), cal.hm(15, 50))
+        c, _ = CatchUp.start(FRONT, now, None, bars=BarRules(), rolls=Rolls(), strike_step=100, sessions=2)
+        step = c.on_reply(HistoryReply("warmup-index", index=closes))
+        self.assertEqual({i.strike for i in step.request.instruments}, {25800})  # never the late 25650 print
+        pair = Pair(FRONT, 25800)
+        legs = {pair.call: flat(200.0, index), pair.put: flat(190.0, index)}
+        done = step.catch_up.on_reply(HistoryReply("warmup-legs", legs=legs))
+        last_two = [cal.show(b.timestamp)[-5:] for b in done.bars[-2:]]
+        self.assertEqual(last_two, ["15:00", "15:45"])
+        self.assertEqual(len(done.bars), 26)  # 13 bars a day
+
     def test_two_requests_then_back_adjusted_bars(self):
         c, first = catch_up()
         self.assertEqual((first.id, first.instruments, first.until), ("warmup-index", None, NOW - 5))
@@ -57,7 +71,7 @@ class WarmupTest(unittest.TestCase):
         self.assertIsInstance(done, Done)
         self.assertEqual(len(done.bars), 3)
         self.assertTrue(all(b == Bar.point(b.timestamp, 26150.0) for b in done.bars))
-        self.assertEqual(cal.show(done.bars[0].timestamp)[-5:], "15:30")
+        self.assertEqual(cal.show(done.bars[0].timestamp)[-5:], "15:40")
 
     def test_a_reply_for_another_request_is_not_ours(self):
         c, _ = catch_up()
@@ -108,6 +122,61 @@ class WarmupTest(unittest.TestCase):
         done = step.catch_up.on_reply(HistoryReply("backfill-legs", legs=legs))
         self.assertEqual([cal.show(b.timestamp)[-5:] for b in done.bars], ["10:00"])
         self.assertEqual(done.open, Bar.point(int(cal.at(day, cal.hm(10, 30))), 26150.0))
+
+
+class BackfillWindowTest(unittest.TestCase):
+    """A backfill asks for the days it needs, not the warmup's 39."""
+
+    def start(self, front, now, last):
+        return CatchUp.start(front, now, last, bars=BarRules(), rolls=Rolls(), strike_step=100, sessions=16)
+
+    def test_it_asks_for_the_index_from_just_over_a_week_before_the_last_bar_and_for_options_from_its_day(self):
+        day = cal.day_of_date("20261217")
+        last, now = cal.at(day, cal.hm(12, 0)), cal.at(day, cal.hm(12, 40)) + 5
+        c, first = self.start(FRONT, now, last)
+        self.assertEqual(cal.date(first.since), "20261208")
+        index = [(m, 25620.0) for d in ("20261216", "20261217") for m in minutes(d, 555, 760)]
+        step = c.on_reply(HistoryReply("backfill-index", index=index))
+        self.assertEqual(step.request.since, cal.at(day, 0))
+
+    def test_a_warmup_still_asks_for_every_session(self):
+        _, first = self.start(FRONT, NOW, None)
+        self.assertEqual(cal.day_of(NOW) - cal.day_of(first.since), 39)
+
+    def test_the_day_after_a_rollover_still_finds_the_rollover(self):
+        """Rolled Mon 28 Dec at 15:20, the last bar at 15:45; resumed at 10:05 on expiry day."""
+        monday, tuesday = cal.day_of_date("20261228"), cal.day_of_date("20261229")
+        last, now = cal.at(monday, cal.hm(15, 45)), cal.at(tuesday, cal.hm(10, 5)) + 5
+        c, first = self.start("20270125", now, last)
+        index = [(m, 25620.0) for d, end in (("20261224", 930), ("20261228", 930), ("20261229", 605))
+                 for m in minutes(d, 555, end)]
+        self.assertLessEqual(first.since, index[0][0])
+        step = c.on_reply(HistoryReply("backfill-index", index=index))
+        self.assertEqual((step.catch_up.plan.previous, cal.show(step.catch_up.plan.roll)),
+                         ("20261229", "2026-12-28 15:20"))
+        at = [m for m, _ in index]
+        legs = {Pair(e, 25600).call: flat(call, at) for e, call in (("20261229", 120.0), ("20270125", 220.0))}
+        legs |= {Pair(e, 25600).put: flat(100.0, at) for e in ("20261229", "20270125")}
+        done = step.catch_up.on_reply(HistoryReply("backfill-legs", legs=legs))
+        self.assertEqual([b.close for b in done.bars], [25720.0] * 2)
+
+    def test_a_rollover_the_run_made_is_backfilled_across_at_its_own_gap(self):
+        """Rolled Mon 28 Dec at 15:20 and stopped before the 15:45 bar. Until Tuesday trades, the sessions don't
+        show that the old month expires on it, so the rollover comes from the log."""
+        monday, tuesday = cal.day_of_date("20261228"), cal.day_of_date("20261229")
+        rolled = LastRoll("20261229", cal.at(monday, cal.hm(15, 20)), 97.0)
+        for now, ends in ((cal.at(monday, cal.hm(15, 26)), 926), (cal.at(tuesday, cal.hm(9, 0)), 945)):
+            c, _ = CatchUp.start("20270125", now + 5, cal.at(monday, cal.hm(15, 0)), bars=BarRules(), rolls=Rolls(),
+                                 strike_step=100, sessions=16, last_roll=rolled)
+            index = [(m, 25620.0) for d, end in (("20261224", 945), ("20261228", ends)) for m in minutes(d, 555, end)]
+            step = c.on_reply(HistoryReply("backfill-index", index=index))
+            self.assertEqual({i.expiry for i in step.request.instruments}, {"20261229", "20270125"})
+            at = [m for m, _ in index]
+            legs = {Pair(e, 25600).call: flat(call, at) for e, call in (("20261229", 120.0), ("20270125", 220.0))}
+            legs |= {Pair(e, 25600).put: flat(100.0, at) for e in ("20261229", "20270125")}
+            done = step.catch_up.on_reply(HistoryReply("backfill-legs", legs=legs))
+            bar = Bar(int(cal.at(monday, cal.hm(15, 45))), 25717.0, 25720.0, 25717.0, 25720.0)
+            self.assertEqual((done.bars, done.open), ((bar,), None) if now > bar.timestamp else ((), bar))
 
 
 def instrument(j) -> Instrument:
