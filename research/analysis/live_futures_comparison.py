@@ -494,7 +494,7 @@ def backtest_entry(bars, signal_index, sizing_result, signal_bar, tick):
 
 
 def engine_check(bars, index, expected_header):
-    executable = ROOT / "_build/default/research/strategies/baseline.exe"
+    executable = ROOT / "_build/default/strategies/baseline.exe"
     if not executable.exists():
         return {"available": False}
     blob = b"".join(struct.pack("<qdddd", *bar) for bar in bar_tuples(bars))
