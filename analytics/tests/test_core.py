@@ -1,18 +1,24 @@
 import math
+import os
 import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
+import polars as pl
 
-from analytics import columns
-from analytics.backtest import ROOT, read_result, run_backtest
+from analytics import cache, columns
+from analytics.backtest import read_result, run_backtest
 from analytics.ledger import replay
+from workspace import ROOT
 
 from .fixtures import account_bars
+
+OHLC_EMITTER = ROOT / "research" / "emitters" / "ohlc_emitter.py"
 
 
 class ColumnTests(unittest.TestCase):
@@ -55,9 +61,9 @@ class ResultTests(unittest.TestCase):
         self.assertEqual(list(result.observations), ["atr"])
 
     def test_ocaml_units_and_fees_match_ledger(self):
-        subprocess.run(["dune", "build", "rheo-backtest/test/test_backtest.exe"], cwd=ROOT, check=True, capture_output=True)
+        subprocess.run(["dune", "build", "rheoverse/rheo-backtest/test/test_backtest.exe"], cwd=ROOT, check=True, capture_output=True)
         process = subprocess.run(
-            [str(ROOT / "_build/default/rheo-backtest/test/test_backtest.exe"), "--emit-binary"],
+            [str(ROOT / "_build/default/rheoverse/rheo-backtest/test/test_backtest.exe"), "--emit-binary"],
             cwd=ROOT,
             check=True,
             capture_output=True,
@@ -84,9 +90,9 @@ class RunTests(unittest.TestCase):
         emitter.stderr = b""
         strategy = Mock(returncode=0, stdout=b"", stderr=b"")
         with (
-            patch("analytics.backtest.available_strategies", return_value=["fixture"]),
+            patch("analytics.backtest.strategies", return_value=["fixture"]),
             patch("analytics.backtest.subprocess.run", side_effect=[emitter, strategy]),
-            patch("analytics.backtest._strategy_executable", return_value=ROOT / "fixture.exe"),
+            patch("analytics.backtest.build", return_value=ROOT / "fixture.exe"),
         ):
             result = run_backtest(
                 "fixture", [], emitter=ROOT / "emitter.py", use_cache=False, parse_output=False
@@ -105,9 +111,9 @@ class EmitterTests(unittest.TestCase):
         strategy = Mock(returncode=0, stdout=b"", stderr=b"")
         arguments = ("--csv", "selected.csv", "--source-timezone", "UTC")
         with (
-            patch("analytics.backtest.available_strategies", return_value=["fixture"]),
+            patch("analytics.backtest.strategies", return_value=["fixture"]),
             patch("analytics.backtest.subprocess.run", side_effect=[emitter, strategy]) as run,
-            patch("analytics.backtest._strategy_executable", return_value=ROOT / "fixture.exe"),
+            patch("analytics.backtest.build", return_value=ROOT / "fixture.exe"),
         ):
             run_backtest(
                 "fixture",
@@ -120,142 +126,57 @@ class EmitterTests(unittest.TestCase):
             )
         self.assertEqual(run.call_args_list[0].args[0][2:], list(arguments))
 
-    def test_ohlc_emitter_reads_selected_csv_with_explicit_timezone(self):
-        emitter = ROOT / "research" / "emitters" / "ohlc_csv_emitter.py"
+    def emit(self, rows, *arguments):
+        """The OHLC emitter's bars and stderr over a dataset of `rows`."""
         with tempfile.TemporaryDirectory() as temporary:
-            source = Path(temporary) / "fixture.csv"
-            source.write_text(
-                "Date,Time,Open,High,Low,Close\n"
-                "01/01/2024,0000,100,110,90,105,999\n"
+            source = Path(temporary) / "candles.parquet"
+            pl.DataFrame(rows, schema=["time", "open", "high", "low", "close"], orient="row").write_parquet(source)
+            process = subprocess.run(
+                [sys.executable, str(OHLC_EMITTER), "--data", str(source), *arguments], check=True, capture_output=True
             )
-            for zone, expected in (
-                ("UTC", 1704067200),
-                ("IST", 1704047400),
-                ("JST", 1704034800),
-            ):
-                with self.subTest(zone=zone):
-                    process = subprocess.run(
-                        [
-                            sys.executable,
-                            str(emitter),
-                            "--csv",
-                            str(source),
-                            "--source-timezone",
-                            zone,
-                        ],
-                        check=True,
-                        capture_output=True,
-                    )
-                    self.assertEqual(
-                        struct.unpack("<Qdddd", process.stdout),
-                        (expected, 100.0, 110.0, 90.0, 105.0),
-                    )
+        return list(struct.iter_unpack("<Qdddd", process.stdout)), process.stderr
+
+    def test_ohlc_emitter_emits_candles_as_stored(self):
+        rows = [(1704067200, 100.0, 110.0, 90.0, 105.0), (1704069000, 0.0, 0.0, 0.0, 0.0)]
+        self.assertEqual(self.emit(rows), (rows, b""))
 
     def test_ohlc_emitter_skips_invalid_rows_when_requested(self):
-        emitter = ROOT / "research" / "emitters" / "ohlc_csv_emitter.py"
-        with tempfile.TemporaryDirectory() as temporary:
-            source = Path(temporary) / "fixture.csv"
-            source.write_text(
-                "Date,Time,Open,High,Low,Close,Volume\n"
-                "01/01/2024,0000,100,110,90,105,1\n"
-                "01/01/2024,0030,0,0,0,0,0\n"
-                "01/01/2024,0100,100,90,110,105,1\n"
-                "01/01/2024,0130,105,115,95,110,1\n"
-            )
-            process = subprocess.run(
-                [
-                    sys.executable,
-                    str(emitter),
-                    "--csv",
-                    str(source),
-                    "--source-timezone",
-                    "UTC",
-                    "--skip-invalid",
-                ],
-                check=True,
-                capture_output=True,
-            )
-            self.assertEqual(
-                list(struct.iter_unpack("<Qdddd", process.stdout)),
-                [
-                    (1704067200, 100.0, 110.0, 90.0, 105.0),
-                    (1704072600, 105.0, 115.0, 95.0, 110.0),
-                ],
-            )
-            self.assertIn(b"Skipped 2 invalid OHLC rows", process.stderr)
-
-    def test_ohlc_emitter_reads_single_timestamp_column(self):
-        emitter = ROOT / "research" / "emitters" / "ohlc_csv_emitter.py"
-        with tempfile.TemporaryDirectory() as temporary:
-            source = Path(temporary) / "fixture.csv"
-            source.write_text(
-                "Time,Open,High,Low,Close,Volume\n"
-                "8/11/2019 18:05,3201.5,3209.25,3201.5,3207.75,3407\n"
-            )
-            process = subprocess.run(
-                [
-                    sys.executable,
-                    str(emitter),
-                    "--csv",
-                    str(source),
-                    "--source-timezone",
-                    "UTC",
-                ],
-                check=True,
-                capture_output=True,
-            )
-            self.assertEqual(
-                struct.unpack("<Qdddd", process.stdout),
-                (1565546700, 3201.5, 3209.25, 3201.5, 3207.75),
-            )
+        good = [(1704067200, 100.0, 110.0, 90.0, 105.0), (1704072600, 105.0, 115.0, 95.0, 110.0)]
+        bad = [(1704069000, 0.0, 0.0, 0.0, 0.0), (1704070800, 100.0, 90.0, 110.0, 105.0)]
+        bars, errors = self.emit([good[0], *bad, good[1]], "--skip-invalid")
+        self.assertEqual(bars, good)
+        self.assertIn(b"Skipped 2 invalid OHLC rows", errors)
 
     def test_ohlc_emitter_aggregates_30_minute_bars(self):
-        emitter = ROOT / "research" / "emitters" / "ohlc_csv_emitter.py"
-        with tempfile.TemporaryDirectory() as temporary:
-            source = Path(temporary) / "fixture.csv"
-            source.write_text(
-                "Time,Open,High,Low,Close,Volume\n"
-                "8/11/2019 18:00,100,110,90,105,1\n"
-                "8/11/2019 18:05,105,120,95,110,1\n"
-                "8/11/2019 18:10,110,130,100,120,1\n"
-                "8/11/2019 18:15,120,140,110,130,1\n"
-                "8/11/2019 18:20,130,150,120,140,1\n"
-                "8/11/2019 18:25,140,160,130,150,1\n"
-                "8/11/2019 18:30,150,155,145,150,1\n"
-            )
-            process = subprocess.run(
-                [
-                    sys.executable,
-                    str(emitter),
-                    "--csv",
-                    str(source),
-                    "--source-timezone",
-                    "UTC",
-                    "--resample-30m",
-                ],
-                check=True,
-                capture_output=True,
-            )
-            self.assertEqual(
-                list(struct.iter_unpack("<Qdddd", process.stdout)),
-                [
-                    (1565546400, 100.0, 160.0, 90.0, 150.0),
-                    (1565548200, 150.0, 155.0, 145.0, 150.0),
-                ],
-            )
+        rows = [
+            (1565546400, 100.0, 110.0, 90.0, 105.0),
+            (1565546700, 105.0, 120.0, 95.0, 110.0),
+            (1565547000, 110.0, 130.0, 100.0, 120.0),
+            (1565547300, 120.0, 140.0, 110.0, 130.0),
+            (1565547600, 130.0, 150.0, 120.0, 140.0),
+            (1565547900, 140.0, 160.0, 130.0, 150.0),
+            (1565548200, 150.0, 155.0, 145.0, 150.0),
+        ]
+        bars, _ = self.emit(rows, "--resample-30m")
+        self.assertEqual(bars, [(1565546400, 100.0, 160.0, 90.0, 150.0), (1565548200, 150.0, 155.0, 145.0, 150.0)])
 
-    def test_emitter_cache_key_covers_source_timezone(self):
-        from analytics import cache
+    def test_emitter_cache_key_covers_its_arguments(self):
+        as_stored = cache.emitter_key(OHLC_EMITTER, ())
+        resampled = cache.emitter_key(OHLC_EMITTER, (), emitter_args=("--resample-30m",))
+        self.assertNotEqual(as_stored, resampled)
 
-        emitter = ROOT / "research" / "emitters" / "ohlc_csv_emitter.py"
-        source = ROOT / "data" / "raw" / "BTCUSDT_30m_futures.csv"
-        utc = cache.emitter_key(
-            emitter, (source,), emitter_args=("--source-timezone", "UTC")
-        )
-        ist = cache.emitter_key(
-            emitter, (source,), emitter_args=("--source-timezone", "IST")
-        )
-        self.assertNotEqual(utc, ist)
+
+class CacheTests(unittest.TestCase):
+    def test_pruning_keeps_what_was_used_last(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.dict(os.environ, {"ALPHASTUDIO_CACHE_DIR": root}):
+            for age, name in enumerate(("newest", "middle", "oldest")):
+                cache.write_bytes(name, name.encode())
+                stamp = 1_700_000_000 - 1000 * age
+                os.utime(Path(root, "bytes", f"{name}.bin"), (stamp, stamp))
+            self.assertEqual(cache.read_bytes("oldest"), b"oldest")  # a hit is a use
+            cache.prune(".bin", keep=2)
+            kept = sorted(path.stem for path in Path(root, "bytes").glob("*.bin"))
+            self.assertEqual(kept, ["newest", "oldest"])
 
 
 class LedgerTests(unittest.TestCase):

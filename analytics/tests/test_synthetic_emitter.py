@@ -5,6 +5,10 @@ import unittest
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
+import polars as pl
+
+from market import calendar as cal
+
 PATH = Path(__file__).resolve().parents[2] / "research" / "emitters" / "synthetic_events_emitter.py"
 SPEC = importlib.util.spec_from_file_location("synthetic_events_emitter", PATH)
 emitter = importlib.util.module_from_spec(SPEC)
@@ -70,7 +74,7 @@ class EventTests(unittest.TestCase):
         emitter.emit(out, emitter.build_bars(front, nxt, rolls), front, nxt, rolls, ohlc="close")
         records = decode(out.getvalue())
         self.assertEqual([r[0] for r in records], ["segment", "roll", "segment", "close"])
-        end = emitter.unix(day.replace(hour=15, minute=30))
+        end = emitter.unix(day.replace(hour=15, minute=40))  # F&O's close that day
         first, roll, second, close = records
         # front 15:00..15:20: synthetic = 24000 + call - 50
         self.assertEqual(first[1:6], (end, 24050.0, 24070.0, 24050.0, 24070.0))
@@ -82,15 +86,21 @@ class EventTests(unittest.TestCase):
         self.assertEqual(second[2:6], (24271.0, 24280.0, 24271.0, 24280.0))
         self.assertEqual(close[1], end)
 
+    def test_the_1500_bar_runs_on_to_f_and_os_close(self):
+        for day, last, ends in ((datetime(2025, 7, 1), 30, [15, 30]),  # the 15:30 minute joins the 15:30 bar
+                                (datetime(2026, 9, 1), 39, [15, 40]),
+                                (datetime(2026, 12, 8), 44, [15, 45])):
+            front = {day.replace(hour=15) + timedelta(minutes=m): minute(100.0, 50.0, 24000.0)
+                     for m in range(last + 1)}
+            bars = emitter.build_bars(front, {}, [])
+            got = [x for end in sorted(bars) for x in (end.hour, end.minute)]
+            self.assertEqual(got, ends, day)
+
     def test_extrema_minute_uses_opposite_leg_extremes(self):
         m = ((10.0, 15.0, 8.0, 12.0), (20.0, 26.0, 18.0, 22.0), 100.0)
         # high = 100 + call high - put low; low = 100 + call low - put high
         self.assertEqual(emitter.synthetic_minute(m, True), (90.0, 97.0, 82.0, 90.0))
         self.assertEqual(emitter.synthetic_minute(m, False), (90.0, 90.0, 90.0, 90.0))
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class MismatchedRowTests(unittest.TestCase):
@@ -106,3 +116,23 @@ class MismatchedRowTests(unittest.TestCase):
         at = datetime(2025, 3, 27, 15, 25)
         kept, dropped = emitter.drop_mismatched({at: minute(1, 1, 23700.0)}, {at: 23700.0}, {})
         self.assertEqual((list(kept), dropped), ([at], 0))
+
+
+@unittest.skipUnless(emitter.DATA.exists(), "needs the NIFTY options data, which is local only")
+class LiveRollsTest(unittest.TestCase):
+    def test_live_rolls_when_the_backtest_does(self):
+        """On every past expiry: as the warmup counts it, and as the operator's answers place it."""
+        times = pl.scan_parquet(emitter.DATA).filter(pl.col("month") == 1).select(pl.col("time").unique()).collect()
+        days = sorted({cal.day_of(t) for t in times["time"]})
+        sessions = [date.fromisoformat(f"{cal.date_of_day(day)}") for day in days]
+        rolls = emitter.roll_times(sessions, emitter.expiry_calendar(sessions), 1, time(15, 20))
+        self.assertGreater(len(rolls), 50)
+        for roll, expiry in rolls:
+            name, want = f"{expiry:%Y%m%d}", f"{roll:%Y-%m-%d %H:%M}"
+            self.assertEqual(cal.show(cal.Rolls().time(name, days)), want)
+            answered = cal.trading_day(cal.Rolls().time(name), lambda at: cal.day_of(at) in set(days))
+            self.assertEqual(cal.show(answered), want)
+
+
+if __name__ == "__main__":
+    unittest.main()

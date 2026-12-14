@@ -19,8 +19,8 @@ def account_bars():
     ]
 
 
-def engine_result(bars, **observations):
-    """The engine columns a run over `bars` would give, with these observations."""
+def backtest_of(bars, **observations):
+    """The backtest columns a run over `bars` would give, with these observations."""
     columns = {"close": np.array([bar.close for bar in bars], dtype=float)}
     columns.update({f"obs.{name}": np.asarray(values, dtype=float) for name, values in observations.items()})
     return BacktestResult(columns, [], bars)

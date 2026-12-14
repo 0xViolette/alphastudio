@@ -1,10 +1,10 @@
-"""Optional on-disk cache for expensive market-data preparation.
+"""Optional on-disk cache for emitter output and backtest results.
 
-Cached: parsed option CSVs, emitter byte output, and engine outputs (keyed by
-the strategy executable's signature, its arguments and its input, so any
-rebuild or change runs a fresh backtest; only the newest few are kept). The
-cache is content-keyed (path, size, mtime, arguments, source digests) and
-lives outside the repository.
+Both are content-keyed: an emitter's output by its source, arguments and data
+files (path, size, mtime); a backtest result by the strategy executable's
+signature, its arguments and its input, so any rebuild or change runs a fresh
+backtest. A hit marks a file used, and only the most recently used few of each
+kind are kept. The cache lives outside the repository.
 
 Set ``ALPHASTUDIO_CACHE_DIR`` to relocate it, or pass ``use_cache=False`` to
 bypass reads and writes.
@@ -13,17 +13,14 @@ bypass reads and writes.
 from __future__ import annotations
 
 import hashlib
-import io
 import os
 import sys
 import tempfile
-import zipfile
 from pathlib import Path
-
-import numpy as np
 
 CACHE_VERSION = 3
 DEFAULT_ROOT = Path.home() / ".cache" / "alphastudio"
+CALENDAR = Path(__file__).resolve().parents[1] / "market" / "calendar.py"
 
 STATS = {"hits": 0, "misses": 0, "writes": 0, "bytes_read": 0}
 
@@ -57,7 +54,7 @@ def key(*parts) -> str:
     hasher.update(f"alphastudio-cache-v{CACHE_VERSION}".encode())
     for part in parts:
         hasher.update(b"\x00")
-        hasher.update(str(part).encode())
+        hasher.update(part if isinstance(part, bytes) else str(part).encode())
     return hasher.hexdigest()
 
 
@@ -96,6 +93,10 @@ def read_bytes(name: str, *, suffix: str = ".bin") -> bytes | None:
         return None
     STATS["hits"] += 1
     STATS["bytes_read"] += len(payload)
+    try:
+        os.utime(path)  # used: pruning keeps the most recently used
+    except OSError:
+        pass
     return payload
 
 
@@ -110,31 +111,6 @@ def write_bytes(name: str, payload: bytes, *, suffix: str = ".bin") -> None:
         pass
 
 
-def read_arrays(name: str) -> dict[str, np.ndarray] | None:
-    path = _path("arrays", name, ".npz")
-    try:
-        with np.load(path, allow_pickle=False) as archive:
-            data = {field: archive[field] for field in archive.files}
-    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
-        STATS["misses"] += 1
-        return None
-    if not data:
-        STATS["misses"] += 1
-        return None
-    STATS["hits"] += 1
-    return data
-
-
-def write_arrays(name: str, **arrays: np.ndarray) -> None:
-    buffer = io.BytesIO()
-    np.savez(buffer, **arrays)
-    try:
-        _atomic_write(_path("arrays", name, ".npz"), buffer.getvalue())
-        STATS["writes"] += 1
-    except OSError:
-        pass
-
-
 def emitter_key(emitter: Path, data_paths=(), *, emitter_args=()) -> str:
     """Content key covering the emitter implementation, arguments, and input data."""
     emitter = Path(emitter)
@@ -142,6 +118,7 @@ def emitter_key(emitter: Path, data_paths=(), *, emitter_args=()) -> str:
         "emitter",
         emitter.name,
         digest_directory(emitter.parent),
+        hashlib.sha256(CALENDAR.read_bytes()).hexdigest(),  # the synthetic emitter's sessions
         f"python-{sys.version_info.major}.{sys.version_info.minor}",
     ]
     if emitter_args:
@@ -151,10 +128,8 @@ def emitter_key(emitter: Path, data_paths=(), *, emitter_args=()) -> str:
     return key(*parts)
 
 
-
-
 def prune(suffix: str, *, keep: int) -> None:
-    """Delete all but the `keep` newest cached byte files with this suffix."""
+    """Delete all but the `keep` most recently used cached byte files with this suffix."""
     files = sorted(_path("bytes", "", "").glob(f"*{suffix}"), key=lambda path: path.stat().st_mtime, reverse=True)
     for path in files[keep:]:
         try:

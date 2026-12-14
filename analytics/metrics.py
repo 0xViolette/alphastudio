@@ -57,7 +57,7 @@ def sharpe_var(n, sr, g3, g4):
     return (1 - g3 * sr + (g4 - 1) / 4 * sr**2) / (n - 1)
 
 
-def psr(n, sr, g3, g4, sr_star=0.0):
+def probabilistic_sharpe(n, sr, g3, g4, sr_star=0.0):
     """Probabilistic Sharpe ratio: P(true SR > SR*), non-normality corrected."""
     var = 1 - g3 * sr + (g4 - 1) / 4 * sr**2
     return NORMAL.cdf((sr - sr_star) * sqrt(n - 1) / sqrt(var))
@@ -388,18 +388,18 @@ def analyze(
         bench = _benchmark_metrics(bh_equity, rets, initial, years, ppy, rf_r)
 
     sr_period = (mean_r - rf_r) / sd_r if sd_r else NAN
-    psr0 = psr(n_days, sr_period, skew, kurt) if sd_r else NAN
+    psr0 = probabilistic_sharpe(n_days, sr_period, skew, kurt) if sd_r else NAN
     sr_target = 1.0 / sqrt(ppy)
     if not sd_r:
         mintrl = NAN
-    elif psr(n_days, sr_period, skew, kurt, sr_target) >= 0.95:
+    elif probabilistic_sharpe(n_days, sr_period, skew, kurt, sr_target) >= 0.95:
         mintrl = 0.0
     else:
         mintrl = min_track_record(sr_period, sr_target, skew, kurt)
     var_sharpe = sharpe_var(n_days, sr_period, skew, kurt) * ppy if sd_r else 0.0
     emax = expected_max_sharpe(trials, var_sharpe)
     dsr = (
-        psr(n_days, sr_period, skew, kurt, sr_star=emax / sqrt(ppy))
+        probabilistic_sharpe(n_days, sr_period, skew, kurt, sr_star=emax / sqrt(ppy))
         if sd_r and trials > 0
         else NAN
     )
@@ -550,7 +550,7 @@ def worst_drawdowns(performance, limit=10):
     return rows
 
 
-def eoy_comparison(performance):
+def yearly_comparison(performance):
     """Compounded yearly strategy returns with an optional benchmark comparison."""
     strategy = performance.metrics["annual"]
     benchmark = benchmark_daily_returns(performance)

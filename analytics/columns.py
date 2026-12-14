@@ -1,4 +1,4 @@
-"""Column files: named float64 columns plus JSON metadata (protocol/results.md)."""
+"""Column files: named float64 columns plus JSON metadata (docs/protocol/results.md)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ class ColumnError(ValueError):
 def read(payload: bytes) -> tuple[dict[str, np.ndarray], dict]:
     """The columns (read-only views into `payload`) and the metadata."""
     if payload[:8] != MAGIC:
-        raise ColumnError("not a column file (protocol/results.md)")
+        raise ColumnError("not a column file (docs/protocol/results.md)")
     size = int.from_bytes(payload[8:12], "little")
     header = json.loads(payload[12 : 12 + size])
     offset = 12 + size

@@ -2,7 +2,7 @@
 
 `backtest.json` holds the config, label, note, summary cards and the status
 of two jobs: `job` (the backtest) and `montecarlo` (absent until requested).
-`report.json`, `series.bin` (a column file, protocol/results.md) and
+`report.json`, `series.bin` (a column file, docs/protocol/results.md) and
 `montecarlo.json` hold what the UI renders.
 """
 
@@ -14,7 +14,7 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-from .backtest import ROOT
+from workspace import ROOT
 
 DIRECTORY = ROOT / "reports" / "backtests"
 ACTIVE = ("queued", "running")

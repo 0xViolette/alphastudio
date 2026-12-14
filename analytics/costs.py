@@ -5,14 +5,13 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+from workspace import COSTS_SCHEMA
 
 
 @lru_cache(maxsize=1)
 def schema() -> dict:
-    return json.loads((ROOT / "rheo-backtest" / "costs_schema.json").read_text())
+    return json.loads(COSTS_SCHEMA.read_text())
 
 
 # Synthetic backtests price the option legs themselves, so the premium

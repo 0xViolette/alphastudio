@@ -1,4 +1,4 @@
-"""Run OCaml strategies and read their column-file output (protocol/results.md)."""
+"""Run OCaml strategies and read their column-file output (docs/protocol/results.md)."""
 
 from __future__ import annotations
 
@@ -12,12 +12,13 @@ from typing import Sequence
 
 import numpy as np
 
+from workspace import ROOT, BuildFailed, build, strategies
+
 from . import cache, columns
 
-ROOT = Path(__file__).resolve().parent.parent
-STRATEGY_DIR = ROOT / "research" / "strategies"
-IST_OFFSET = 19800  # engine times are unix seconds that read the IST wall clock
-CACHED_RESULTS = 40  # engine outputs kept in the cache, newest first
+IST_OFFSET = 19800  # backtest times are unix seconds that read the IST wall clock
+CACHED_PAYLOADS = 20  # emitter outputs kept in the cache, most recently used first
+CACHED_RESULTS = 40  # backtest results kept in the cache, most recently used first
 
 
 class BacktestError(RuntimeError):
@@ -46,7 +47,7 @@ class Bar:
 
 @dataclass(slots=True)
 class BacktestResult:
-    """The engine's columns, and the same run as bars with their fills."""
+    """The backtest's columns, and the same run as bars with their fills."""
 
     columns: dict[str, np.ndarray]
     ids: list[str]
@@ -57,12 +58,8 @@ class BacktestResult:
         return {name[4:]: values for name, values in self.columns.items() if name.startswith("obs.")}
 
 
-def available_strategies() -> list[str]:
-    return [path.stem for path in sorted(STRATEGY_DIR.glob("*.ml"))]
-
-
 def wall_clock(times: np.ndarray) -> list[datetime]:
-    """Naive datetimes of engine times, as the IST wall clock reads them."""
+    """Naive datetimes of backtest times, as the IST wall clock reads them."""
     return ((times + IST_OFFSET) * 1_000_000).astype("datetime64[us]").astype(object).tolist()
 
 
@@ -117,16 +114,8 @@ def _emitter_payload(
         raise BacktestError(f"data emitter produced no bars: {emitter}")
     if key is not None:
         cache.write_bytes(key, process.stdout)
+        cache.prune(".bin", keep=CACHED_PAYLOADS)
     return process.stdout
-
-
-def _strategy_executable(strategy: str) -> Path:
-    """Build the strategy if its sources changed, and return the executable."""
-    target = f"research/strategies/{strategy}.exe"
-    process = subprocess.run(["dune", "build", target], cwd=ROOT, capture_output=True, text=True)
-    if process.returncode:
-        raise BacktestError(f"building {strategy} failed:\n{process.stderr.strip()}")
-    return ROOT / "_build" / "default" / target
 
 
 def run_backtest(
@@ -140,8 +129,8 @@ def run_backtest(
     parse_output: bool = True,
 ) -> BacktestResult | None:
     """Run the strategy over the emitter's stream. With `use_cache`, the same
-    executable, input and arguments return the cached engine output."""
-    if strategy not in available_strategies():
+    executable, input and arguments return the cached result."""
+    if strategy not in strategies():
         raise BacktestError(f"unknown strategy {strategy!r}")
 
     payload = _emitter_payload(
@@ -150,9 +139,12 @@ def run_backtest(
         use_cache=use_cache,
         emitter_args=emitter_args,
     )
-    executable = _strategy_executable(strategy)
+    try:
+        executable = build(strategy)
+    except BuildFailed as failed:
+        raise BacktestError(str(failed)) from None
     command = [str(executable), "backtest", "--binary", *cost_args]
-    key = cache.key("backtest", *cache.file_signature(executable), *command[1:], cache.key(payload)) if use_cache else None
+    key = cache.key("backtest", *cache.file_signature(executable), *command[1:], payload) if use_cache else None
     output = cache.read_bytes(key, suffix=".cols") if key else None
     if output is None:
         process = subprocess.run(command, input=payload, capture_output=True, cwd=ROOT)

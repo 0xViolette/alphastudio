@@ -6,7 +6,7 @@ from analytics.metrics import (
     analyze,
     benchmark_daily_returns,
     distribution_analysis,
-    eoy_comparison,
+    yearly_comparison,
     rolling_analysis,
     worst_drawdowns,
 )
@@ -53,7 +53,7 @@ class ExtendedAnalyticsTests(unittest.TestCase):
         self.assertEqual(len(benchmark), len(performance.days))
 
     def test_eoy_comparison_and_worst_drawdown_rows(self):
-        rows = eoy_comparison(extended_fixture())
+        rows = yearly_comparison(extended_fixture())
         self.assertEqual(rows[0]["year"], 2024)
         self.assertIsNotNone(rows[0]["benchmark"])
         self.assertEqual(
@@ -80,7 +80,7 @@ class ExtendedAnalyticsTests(unittest.TestCase):
             day_equity=[11_000, 10_500],
             benchmark_equity=[],
         )
-        rows = eoy_comparison(performance)
+        rows = yearly_comparison(performance)
         self.assertEqual([row["profit"] for row in rows], [1_000, -500])
         self.assertEqual(sum(row["profit"] for row in rows), 500)
 

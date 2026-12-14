@@ -7,18 +7,18 @@ from pathlib import Path
 
 import numpy as np
 
-from .backtest import ROOT, BacktestError, BacktestResult, Bar, run_backtest
+from workspace import MARKET, ROOT
+
+from .backtest import BacktestError, BacktestResult, Bar, run_backtest
 from .costs import CostConfig
 from .ledger import AccountSeries, replay, sign
 from .metrics import Performance, analyze
 
-RAW = ROOT / "data" / "raw"
 EMITTERS = ROOT / "research" / "emitters"
-FUTURES_CSV = RAW / "new_data.csv"
-FUTURES_EMITTER = EMITTERS / "ohlc_csv_emitter.py"
+FUTURES_EMITTER = EMITTERS / "ohlc_emitter.py"
 SYNTHETIC_EMITTER = EMITTERS / "synthetic_events_emitter.py"
-OPTIONS_FRONT_CSV = RAW / "nifty_atm_month1.csv"
-OPTIONS_NEXT_CSV = RAW / "nifty_atm_month2.csv"
+NIFTY_SPOT = MARKET / "nse" / "nifty" / "1m" / "candles.parquet"
+NIFTY_OPTIONS = MARKET / "nse" / "nifty-atm-options" / "1m" / "candles.parquet"
 ROLL_GAP = "roll_gap"
 
 
@@ -26,7 +26,6 @@ ROLL_GAP = "roll_gap"
 class FuturesMarket:
     data_path: Path
     data_label: str
-    source_timezone: str
     currency: str
     lot_size: float | None = None
     default_preset: str | None = None
@@ -34,54 +33,48 @@ class FuturesMarket:
 
 FUTURES_MARKETS = {
     "nifty": FuturesMarket(
-        data_path=FUTURES_CSV,
-        data_label="new_data.csv",
-        source_timezone="IST",
+        data_path=MARKET / "nse" / "nifty-futures" / "30m" / "candles.parquet",
+        data_label="NIFTY 30-minute futures",
         currency="INR",
     ),
     "btcusdt": FuturesMarket(
-        data_path=RAW / "BTCUSDT_30m_futures.csv",
-        data_label="BTCUSDT 30-minute futures (BTCUSDT_30m_futures.csv)",
-        source_timezone="UTC",
+        data_path=MARKET / "binance" / "btcusdt" / "30m" / "candles.parquet",
+        data_label="BTCUSDT 30-minute futures",
         currency="USDT",
         lot_size=1.0,
         default_preset="none",
     ),
     "ethusdt": FuturesMarket(
-        data_path=RAW / "ETHUSDT_30m_futures.csv",
-        data_label="ETHUSDT 30-minute futures (ETHUSDT_30m_futures.csv)",
-        source_timezone="UTC",
+        data_path=MARKET / "binance" / "ethusdt" / "30m" / "candles.parquet",
+        data_label="ETHUSDT 30-minute futures",
         currency="USDT",
         lot_size=1.0,
         default_preset="none",
     ),
     "es": FuturesMarket(
-        data_path=RAW / "es.csv",
-        data_label="ES 30-minute futures (es.csv)",
-        source_timezone="UTC",
+        data_path=MARKET / "cme" / "es" / "5m" / "candles.parquet",
+        data_label="ES 30-minute futures (from 5-minute candles)",
         currency="USD",
         lot_size=50.0,
         default_preset="none",
     ),
     "nq": FuturesMarket(
-        data_path=RAW / "nq.csv",
-        data_label="NQ 30-minute futures (nq.csv)",
-        source_timezone="UTC",
+        data_path=MARKET / "cme" / "nq" / "5m" / "candles.parquet",
+        data_label="NQ 30-minute futures (from 5-minute candles)",
         currency="USD",
         lot_size=20.0,
         default_preset="none",
     ),
     "jpn225": FuturesMarket(
-        data_path=RAW / "jpn225_2001_2026_30min.csv",
-        data_label="JPN225 30-minute futures (jpn225_2001_2026_30min.csv)",
-        source_timezone="JST",
+        data_path=MARKET / "ose" / "jpn225" / "30m" / "candles.parquet",
+        data_label="JPN225 30-minute futures",
         currency="JPY",
         lot_size=1.0,
         default_preset="none",
     ),
 }
 FUTURES_SYMBOLS = tuple(FUTURES_MARKETS)
-OHLC_CHOICES = {"spot": ("full", "close-only"), "synthetic": ("close", "extrema", "close-signal")}
+OHLC_CHOICES = {"spot": ("full", "close-only"), "synthetic": ("extrema", "close", "close-signal")}  # defaults first
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,7 +109,7 @@ class Scenario:
 class ScenarioResult:
     scenario: Scenario
     strategy: str
-    backtest: BacktestResult  # the engine's columns
+    backtest: BacktestResult  # its columns, as OCaml wrote them
     bars: list[Bar]
     account: AccountSeries
     performance: Performance
@@ -138,12 +131,10 @@ def make_scenario(kind: str, *, symbol=None, ohlc=None, roll_sessions_before=1) 
             symbol=symbol,
             currency=market.currency,
             emitter_args=(
-                "--csv",
+                "--data",
                 str(market.data_path),
                 *(("--resample-30m",) if symbol in ("es", "nq") else ()),
                 *(("--skip-invalid",) if symbol == "jpn225" else ()),
-                "--source-timezone",
-                market.source_timezone,
             ),
         )
     if symbol is not None:
@@ -156,27 +147,27 @@ def make_scenario(kind: str, *, symbol=None, ohlc=None, roll_sessions_before=1) 
         return Scenario(
             kind="spot",
             emitter=EMITTERS / filename,
-            data_paths=(RAW / "nifty50_1min.csv",),
+            data_paths=(NIFTY_SPOT,),
             data_label=f"NIFTY spot 30-minute {ohlc} OHLC",
             ohlc=ohlc,
         )
-    if kind == "extra":
+    if kind == "spot-1m":
         return Scenario(
-            kind="extra",
+            kind="spot-1m",
             emitter=EMITTERS / "spot_nifty_1m_emitter.py",
-            data_paths=(RAW / "nifty50_1min.csv",),
+            data_paths=(NIFTY_SPOT,),
             data_label="NIFTY spot 1-minute OHLC",
         )
     if kind == "synthetic":
         ohlc = ohlc or OHLC_CHOICES["synthetic"][0]
         if ohlc not in OHLC_CHOICES["synthetic"]:
-            raise ValueError("synthetic OHLC must be 'close', 'extrema' or 'close-signal'")
+            raise ValueError("synthetic OHLC must be 'extrema', 'close' or 'close-signal'")
         if roll_sessions_before < 0:
             raise ValueError("--roll-sessions-before must be non-negative")
         return Scenario(
             kind="synthetic",
             emitter=SYNTHETIC_EMITTER,
-            data_paths=(OPTIONS_FRONT_CSV, OPTIONS_NEXT_CSV),
+            data_paths=(NIFTY_OPTIONS,),
             data_label=f"option-derived synthetic futures ({ohlc})",
             ohlc=ohlc,
             emitter_args=("--ohlc", ohlc, "--roll-sessions-before", str(roll_sessions_before)),
@@ -185,7 +176,7 @@ def make_scenario(kind: str, *, symbol=None, ohlc=None, roll_sessions_before=1) 
     raise ValueError(f"unknown scenario {kind!r}")
 
 
-def _engine_args(scenario: Scenario, config: CostConfig) -> list[str]:
+def backtest_args(scenario: Scenario, config: CostConfig) -> list[str]:
     args = config.argv()
     if scenario.kind == "synthetic":
         args += ["--instrument", "synthetic"]
@@ -214,7 +205,7 @@ def run_scenario(
 ) -> ScenarioResult:
     result = run_backtest(
         strategy,
-        _engine_args(scenario, config),
+        backtest_args(scenario, config),
         emitter=scenario.emitter,
         data_paths=scenario.data_paths,
         emitter_args=scenario.emitter_args,

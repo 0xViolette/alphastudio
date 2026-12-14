@@ -4,44 +4,41 @@ from datetime import datetime
 import numpy as np
 
 from analytics.backtest import Bar, Fill
-from analytics.scenarios import ROLL_GAP, _benchmark, _engine_args, make_scenario, trade_log
+from analytics.scenarios import ROLL_GAP, _benchmark, backtest_args, make_scenario, trade_log
 from analytics.costs import CostConfig
+from workspace import MARKET
 
 
 class ScenarioTests(unittest.TestCase):
     def test_all_workflow_variants_map_to_the_expected_emitters(self):
-        self.assertEqual(make_scenario("futures").emitter.name, "ohlc_csv_emitter.py")
+        self.assertEqual(make_scenario("futures").emitter.name, "ohlc_emitter.py")
         self.assertEqual(make_scenario("spot", ohlc="full").emitter.name, "spot_full_ohlc_emitter.py")
         self.assertEqual(make_scenario("spot", ohlc="close-only").emitter.name, "spot_close_only_emitter.py")
-        extra = make_scenario("extra")
-        self.assertEqual(extra.emitter.name, "spot_nifty_1m_emitter.py")
-        self.assertEqual(extra.data_path.name, "nifty50_1min.csv")
-        self.assertEqual(extra.data_label, "NIFTY spot 1-minute OHLC")
+        spot_1m = make_scenario("spot-1m")
+        self.assertEqual(spot_1m.emitter.name, "spot_nifty_1m_emitter.py")
+        self.assertEqual(spot_1m.data_path, MARKET / "nse/nifty/1m/candles.parquet")
+        self.assertEqual(spot_1m.data_label, "NIFTY spot 1-minute OHLC")
         synthetic = make_scenario("synthetic", ohlc="extrema", roll_sessions_before=1)
         self.assertEqual(synthetic.emitter.name, "synthetic_events_emitter.py")
         self.assertEqual(
             synthetic.emitter_args, ("--ohlc", "extrema", "--roll-sessions-before", "1")
         )
-        self.assertEqual(
-            [path.name for path in synthetic.data_paths],
-            ["nifty_atm_month1.csv", "nifty_atm_month2.csv"],
-        )
+        self.assertEqual(synthetic.data_paths, (MARKET / "nse/nifty-atm-options/1m/candles.parquet",))
 
-    def test_futures_symbols_select_data_timezone_and_currency(self):
+    def test_futures_symbols_select_dataset_and_currency(self):
         expected = {
-            "nifty": ("new_data.csv", "futures", "IST", "INR"),
-            "btcusdt": ("BTCUSDT_30m_futures.csv", "futures-btcusdt", "UTC", "USDT"),
-            "ethusdt": ("ETHUSDT_30m_futures.csv", "futures-ethusdt", "UTC", "USDT"),
-            "es": ("es.csv", "futures-es", "UTC", "USD"),
-            "nq": ("nq.csv", "futures-nq", "UTC", "USD"),
-            "jpn225": ("jpn225_2001_2026_30min.csv", "futures-jpn225", "JST", "JPY"),
+            "nifty": ("nse/nifty-futures/30m", "futures", "INR"),
+            "btcusdt": ("binance/btcusdt/30m", "futures-btcusdt", "USDT"),
+            "ethusdt": ("binance/ethusdt/30m", "futures-ethusdt", "USDT"),
+            "es": ("cme/es/5m", "futures-es", "USD"),
+            "nq": ("cme/nq/5m", "futures-nq", "USD"),
+            "jpn225": ("ose/jpn225/30m", "futures-jpn225", "JPY"),
         }
-        for symbol, (filename, slug, timezone, currency) in expected.items():
+        for symbol, (dataset, slug, currency) in expected.items():
             with self.subTest(symbol=symbol):
                 scenario = make_scenario("futures", symbol=symbol)
-                self.assertEqual(scenario.data_path.name, filename)
+                self.assertEqual(scenario.data_path, MARKET / dataset / "candles.parquet")
                 self.assertEqual(scenario.slug, slug)
-                self.assertEqual(scenario.emitter_args[-1], timezone)
                 self.assertEqual(scenario.currency, currency)
                 self.assertEqual(scenario.emitter_args[1], str(scenario.data_path))
                 self.assertEqual(
@@ -54,8 +51,8 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(make_scenario("futures").slug, "futures")
         self.assertEqual(make_scenario("spot", ohlc="full").slug, "spot-full")
         self.assertEqual(make_scenario("spot", ohlc="close-only").slug, "spot-close-only")
-        self.assertEqual(make_scenario("extra").slug, "extra")
-        self.assertEqual(make_scenario("synthetic").slug, "synthetic-close")
+        self.assertEqual(make_scenario("spot-1m").slug, "spot-1m")
+        self.assertEqual(make_scenario("synthetic").slug, "synthetic-extrema")
         self.assertEqual(make_scenario("synthetic", ohlc="extrema").slug, "synthetic-extrema")
         self.assertEqual(make_scenario("synthetic", ohlc="close-signal").slug, "synthetic-close-signal")
         self.assertEqual(
@@ -77,15 +74,15 @@ class ScenarioTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown futures symbol"):
             make_scenario("futures", symbol="unknown")
 
-    def test_synthetic_engine_uses_option_costs_and_event_input(self):
+    def test_synthetic_backtest_uses_option_costs_and_event_input(self):
         config = CostConfig("synthetic_futures", {"fee_per_order": 20.0}, 65.0, 3e6)
-        args = _engine_args(make_scenario("synthetic"), config)
+        args = backtest_args(make_scenario("synthetic"), config)
         self.assertEqual(args[args.index("--costs") + 1], "synthetic_futures")
         self.assertEqual(args[-2:], ["--instrument", "synthetic"])
-        plain = _engine_args(make_scenario("futures"), CostConfig("futures", {}, 65.0, 3e6))
+        plain = backtest_args(make_scenario("futures"), CostConfig("futures", {}, 65.0, 3e6))
         self.assertNotIn("--instrument", plain)
 
-    def test_synthetic_cost_menu_uses_the_engine_names(self):
+    def test_synthetic_cost_menu_uses_the_ocaml_names(self):
         from analytics.costs import synthetic_schema
 
         menu = synthetic_schema()
