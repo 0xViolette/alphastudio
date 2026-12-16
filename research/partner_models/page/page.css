@@ -1,0 +1,28 @@
+/* What is particular to this report; everything else is ui/design/. */
+.prose { max-width: 78ch; }
+.prose p + p, .prose + .prose { margin-top: var(--s3); }
+h3 + .prose { margin-bottom: var(--s4); }
+.prose strong { color: var(--strong); }
+.answer { color: var(--strong); font-size: 18px; line-height: 1.5; max-width: 70ch; }
+.findings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: var(--s6); }
+div > [id$="-chart"] + [id$="-table"] { margin-top: var(--s6); }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); margin-bottom: var(--s4); }
+.report-section { scroll-margin-top: 88px; }
+.report-section a { text-decoration: underline; text-decoration-color: var(--muted); text-underline-offset: 3px; }
+.figure-note { margin-top: var(--s2); max-width: 90ch; color: var(--muted); font-size: 12px; }
+tr.base > * { color: var(--strong); font-weight: 600; }
+tr.base > .positive { color: var(--positive); }
+tr.group > th { padding-top: var(--s4); color: var(--muted); font-size: 12px; font-weight: 500; }
+tbody th { color: var(--strong); font-weight: 500; }
+table.words :is(td, th) { white-space: normal; text-align: left; vertical-align: top; }
+table.words td:last-child { white-space: nowrap; }
+
+.plot { width: 100%; height: auto; overflow: visible; color: var(--muted); }
+.plot text { fill: currentColor; font-size: 11px; font-variant-numeric: tabular-nums; }
+.plot .value { fill: var(--strong); }
+.plot circle { stroke: var(--bg); stroke-width: 1.5; }
+
+.method-list { margin: 0; padding-left: var(--s6); }
+.method-list li { margin-bottom: var(--s2); max-width: 90ch; }
+footer { color: var(--muted); font-size: 12px; }
+@media print { body { background: white; } .topbar, .section-nav, .controls { display: none; } .panel { break-inside: avoid; } }

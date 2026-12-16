@@ -1,0 +1,25 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NIFTY 50 | Breakout research</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:4vw 20px;max-width:1010px;font:16px/1.55 -apple-system,BlinkMacSystemFont,Arial,sans-serif;background:#f4f7f8;color:#142b3b}
+h1,h2{letter-spacing:-.04em;line-height:1.1;margin:.5em 0}h1{font-size:clamp(32px,4.8vw,54px)}h2{font-size:29px}p{max-width:840px;color:#435762}
+.date{font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:#42626b;font-weight:600}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:24px 0 10px}button{border:1px solid #b6cbd2;border-radius:6px;padding:10px;font:inherit;font-size:14px;color:inherit;background:white;cursor:pointer}
+button[aria-pressed=true]{color:white;background:#13465a;border-color:#13465a}
+section{border:1px solid #dce4ea;background:white;padding:clamp(12px,3vw,30px);border-radius:12px;margin:0 0 24px}
+svg{margin:12px 0;width:100%;font-size:12px;fill:#48616a}.table{overflow:auto}table{font-size:14px;border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{border-bottom:1px solid #e2eaee;text-align:right;padding:10px 8px;white-space:nowrap}th{color:#506973}td:first-child,th:first-child{text-align:left}tr:first-child td{font-weight:bold}
+footer{font-size:14px}summary{cursor:pointer;font-weight:bold}details{margin:12px 0}
+@media print{section[hidden]{display:block}section{break-inside:avoid}nav{display:none}}
+</style>
+<header><div class="date">NIFTY 50 · 30 minutes · ₹30 lakh initial equity</div><h1>Which breakouts are worth taking?</h1>
+<p>A boosted tree scores long and short trades before price crosses the three-bar range. The model beat a simple trend filter in the held-out tests. Its gains depend on a few large moves. Splitting ₹30 lakh equally between the model and Chandelier reduced held-out Sharpe.</p></header>
+<nav>%%NAV%%</nav><main>%%PANELS%%</main>
+<footer>
+<details open><summary>How to read the comparisons</summary>
+<p>Each standalone run starts with ₹30 lakh. Equal initial weights average the two daily rupee P&amp;Ls without rebalancing. The whole-lot test starts each strategy with ₹15 lakh and resizes each trade independently. Daily Sharpe uses zero risk-free return. Drawdowns use closing equity.</p></details>
+<details><summary>Signal and execution</summary><p>Train annually on prior futures history with a 53-bar gap. Require forecast gross payoff to exceed 5.8 basis points of price plus 0.04 ATR. Trade a break of the prior three-bar high or low on the next bar only. Use a two-ATR stop, a twelve-bar exit channel and a 52-bar time limit. Exits become active after the entry bar.</p>
+<p>Slippage is one tick plus 1% of the bar range on futures, or 0.5% of each option premium on synthetic futures. Brokerage and statutory charges are additional. The trend control uses a 65-bar EMA for direction and shares the ML exits and sizing.</p></details>
+<details><summary>Limitations</summary><p>Backtests use a constant 65-unit lot and a fixed cost schedule. The synthetic series follows changing ATM strikes. Its price extremes can combine asynchronous trades. Margin, market depth, order latency, legging risk and financing are unmodelled. The full sample includes data used to choose the strategy. Returns are hypothetical.</p></details>
+</footer>
+<script>function showPanel(b){for(const s of document.querySelectorAll('section'))s.hidden=s.id!==b.dataset.id;for(const x of document.querySelectorAll('button'))x.setAttribute('aria-pressed',x===b)}showPanel(document.querySelector('button'))</script></html>

@@ -1,0 +1,1 @@
+(executable (name chandelier_ml) (modules chandelier_ml) (libraries rheo-trading command))

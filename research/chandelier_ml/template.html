@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chandelier · learned exits</title>
+<style>
+*{box-sizing:border-box}body{background:#f3f6f6;color:#172e39;font:16px/1.5 system-ui,sans-serif;margin:3vw auto;max-width:990px;padding:0 18px}h1{font-size:clamp(30px,4.6vw,49px);letter-spacing:-.05em;line-height:1;margin:16px 0}
+header{color:#226364;font-weight:650;font-size:13px;letter-spacing:.09em}p{max-width:870px;color:#46616a}button{font:inherit;font-size:14px;border:1px solid #b6cdcc;border-radius:6px;padding:9px 12px;cursor:pointer;background:white;color:#1c4853;margin:0 4px 5px 0}
+button[aria-pressed=true]{background:#15424a;color:white}main{background:white;border:1px solid #d7e2e2;border-radius:12px;margin:9px 0 18px;padding:clamp(12px,3vw,28px)}
+strong{font-weight:650}canvas{width:100%;height:268px;display:block;margin:5px 0 16px;touch-action:pan-y}table{border-collapse:collapse;width:100%;font-size:14px}td,th{text-align:right;white-space:nowrap;padding:9px 8px;border-bottom:1px solid #e0e9e8;font-variant-numeric:tabular-nums}td:first-child,th:first-child{text-align:left}tbody tr:last-child{background:#e9f7f1;font-weight:650}small{font-size:13px;color:#526e73}#ticker{display:block;min-height:23px}#grid{overflow:auto}footer{font-size:14px}summary{cursor:pointer;font-weight:600}details{margin:1em 0}
+</style>
+<header>NIFTY 50 &nbsp; / &nbsp; 30 MINUTES &nbsp; / &nbsp; ₹30 LAKH</header>
+<h1>Can a learned exit improve Chandelier?</h1>
+<p>Each run holds one Chandelier position at most. The entry rule, initial stop and sizing formula stay fixed. The model changes how the trailing stop works. Select a test below to compare the results.</p>
+<nav id="nav"></nav>
+<main>
+<strong id="span"></strong><br><small>Daily closing equity in ₹ lakh. Move across the chart for exact values.</small>
+<canvas id="chart" aria-label="Equity curves of Chandelier and three variations"></canvas>
+<small id="ticker"></small><div id="grid"></div><p id="delta"></p><p id="width"></p><small id="note"></small>
+</main>
+<footer><details open><summary>What changed</summary>
+<p>The original uses a 22-bar extreme and a two-ATR trail that activates beyond entry. Early trail allows it to start 1.25 entry ATRs before breakeven. Wide trail uses that earlier activation and a 2.5 ATR width. The selected ML trail uses the early activation rule and boosted trees to vary the width between 1.5 and 2.5 ATR. It estimates the price move after a potential stop touch. The additional width-only test restores original activation, keeping the same forecast. This diagnostic was added after selection.</p>
+<p>Development through 2024 gave the selected model a Sharpe of %%FUT%% on futures and %%SYN%% on synthetic futures. The 2025–26 tests use annual refits on prior years only. The full history includes development dates.</p></details>
+<details><summary>Execution and uncertainty</summary><p>Synthetic trades use 0.5% slippage per option premium, except the 1% stress test. The standard range can combine option highs and lows at different times. Minute fills use only paired one-minute closes for execution while preserving bar signals. Neither method has synchronized bid and ask quotes or a full fixed-strike order book.</p>
+<p>Futures pay one tick plus 1% of the bar range per fill and flatten into monthly expiry. Both instruments pay brokerage and statutory charges. Simulated trades use a fixed 65-unit lot. Each window starts with ₹30 lakh. Daily Sharpe uses zero risk-free rate. Estimated intervals use 5,000 paired samples of 21-session blocks. Tests overlap and share market history.</p></details>
+</footer>
+<script>
+const data=%%DATA%%,colors=['#345fbe','#8257ac','#b9681b','#007961'],el=id=>document.getElementById(id),canvas=el('chart'),ctx=canvas.getContext('2d');
+let view;
+function draw(index){
+const w=canvas.clientWidth,h=canvas.clientHeight,r=window.devicePixelRatio||1;
+canvas.width=w*r;canvas.height=h*r;ctx.scale(r,r);
+const values=Object.values(view.metrics).flatMap(m=>m.path),lo=Math.floor(Math.min(30,...values)),hi=Math.ceil(Math.max(30,...values)),n=view.dates.length;
+const X=i=>38+i*(w-69)/(n-1),Y=v=>12+(hi-v)*(h-42)/(hi-lo);
+ctx.font='12px system-ui';ctx.fillStyle='#45656c';ctx.strokeStyle='#dfebea';ctx.textAlign='right';
+for(let j=0;j<=4;j++){const v=lo+(hi-lo)*j/4;ctx.fillText(v.toFixed(1),32,Y(v)+4);ctx.beginPath();ctx.moveTo(38,Y(v));ctx.lineTo(w-30,Y(v));ctx.stroke()}
+ctx.textAlign='center';const count=w<470?2:4;for(let j=0;j<=count;j++){const i=Math.round(j*(n-1)/count);ctx.fillText(view.dates[i].slice(0,7),X(i),h-5)}
+Object.values(view.metrics).forEach((m,j)=>{ctx.beginPath();ctx.strokeStyle=colors[j];ctx.lineWidth=j===3?2:1.3;m.path.forEach((v,i)=>ctx.lineTo(X(i),Y(v)));ctx.stroke()});
+const i=index===undefined?n-1:Math.min(n-1,Math.max(0,Math.round((index-38)*(n-1)/(w-69))));
+ctx.strokeStyle='#829598';ctx.beginPath();ctx.moveTo(X(i),12);ctx.lineTo(X(i),h-30);ctx.stroke();
+el('ticker').textContent=view.dates[i]+'  ·  '+Object.entries(view.metrics).map(([k,m])=>k+' '+m.path[i].toFixed(2)).join('   /   ');
+}
+function select(key){
+view=data[key];for(const b of el('nav').children)b.setAttribute('aria-pressed',b.value===key);
+el('span').textContent=view.dates[0]+' to '+view.dates.at(-1)+' · '+view.dates.length+' sessions';
+const pct=x=>(x*100).toFixed(1)+'%',fmt=x=>(x>0?'+':'')+x.toFixed(2);
+let table='<table><thead><tr><th>Version</th><th>Sharpe</th><th>CAGR</th><th>Max DD</th><th>Trades</th><th>2025</th><th>2026*</th></tr></thead><tbody>';
+Object.entries(view.metrics).forEach(([k,m],j)=>{table+='<tr><td style="color:'+colors[j]+'">● '+k+'</td><td>'+m.sharpe.toFixed(2)+'</td><td>'+pct(m.cagr)+'</td><td>'+pct(m.dd)+'</td><td>'+m.trades+'</td><td>'+pct(m.yearly['2025'])+'</td><td>'+pct(m.yearly['2026'])+'</td></tr>'});
+el('grid').innerHTML=table+'</tbody></table>';
+el('delta').textContent='ML Sharpe change and 95% interval, relative to each rule. '+view.intervals.map(([label,a,b])=>label+' '+fmt(view.metrics['ML trail'].sharpe-view.metrics[label].sharpe)+' ('+fmt(a)+' to '+fmt(b)+')').join('  ·  ');
+el('width').textContent='Width only, original activation · Sharpe '+view.width.sharpe.toFixed(2)+' · CAGR '+pct(view.width.cagr)+' · maximum drawdown '+pct(view.width.dd);
+el('note').textContent='* Through the last session shown. '+(key==='full'?'Includes model selection years.':'Each version starts flat at the beginning of the test.');draw()
+}
+for(const [key,d] of Object.entries(data)){const b=document.createElement('button');b.textContent=d.title;b.value=key;b.onclick=()=>select(key);el('nav').appendChild(b)}
+canvas.onpointermove=e=>draw(e.clientX-canvas.getBoundingClientRect().left);canvas.onpointerleave=()=>draw();window.onresize=()=>draw();select('synthetic');
+</script></html>

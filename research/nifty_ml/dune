@@ -1,0 +1,1 @@
+(executable (name policy) (modules policy) (libraries rheo-trading command))
