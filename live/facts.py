@@ -1,4 +1,4 @@
-"""The facts a live run's event log keeps (protocol/events.md), as the engine
+"""The facts a live run's event log keeps (docs/protocol/events.md), as the engine
 records them. A resume rebuilds the engine from them and replays the strategy
 conversation they hold; every view of a run reads them."""
 
@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from live.broker import OrderUpdate
 from live.protocol import BarRecord, Fill, Intent, Tick
+from market.calendar import Session
 from market.instrument import Pair
 
 
@@ -33,6 +34,20 @@ class Executed:
     pairs: tuple[Pair, ...]
     held: Pair | None
     units: int  # signed
+
+
+@dataclass(frozen=True, slots=True)
+class RollPlanned:
+    """The operator said when the rollover to [expiry] is: on its planned day, or before a holiday."""
+    expiry: str
+    time: float
+
+
+@dataclass(frozen=True, slots=True)
+class SessionChanged:
+    """The market's hours changed under a running run, and hold from here on: F&O to 15:40 from 3 Aug 2026, to
+    15:45 from 7 Dec."""
+    session: Session
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,4 +87,5 @@ class Reset:
     """The operator cleared a halt (`uv run live reset`)."""
 
 
-type Fact = Stepped | Triggered | Executed | Rolled | RollFilled | OrderClosed | Halted | Reset
+type Fact = (Stepped | Triggered | Executed | RollPlanned | SessionChanged | Rolled | RollFilled | OrderClosed | Halted
+             | Reset)

@@ -9,15 +9,23 @@ cancelled after a timeout and repriced, each next order of the basket with
 twice the room. If the legs end up filled unequally, an order for the lagging
 legs brings them level before the rest is repriced together. A cancel the
 venue hasn't confirmed a further timeout later may mean the order's updates
-were lost, so the venue is asked where the order stands. The basket fails on
-running out of reprices or completions, an order the broker rejected (another
-price won't help), a cancel still unconfirmed after that, a margin check
-still refused, an order that failed to send (it may be at the broker anyway,
-so another could double the position), or a fill the basket can't have had
-(more than a leg's quantity, or a closed order's fill without a price). A
-failed basket ends the ticket. Nothing is sent once the market has closed: the
-ticket ends with what filled (`Closed`), and fails only if the basket's legs
-are unequal, since one leg can't be held as a position.
+were lost, so the venue is asked where the order stands.
+
+A basket fails on a cancel still unconfirmed after that, a margin check still
+refused, an order that failed to send (it may be at the broker anyway, so
+another could double the position), or a fill the basket can't have had (more
+than a leg's quantity, or a closed order's fill without a price). An opening
+basket also fails on running out of reprices or completions, an order the
+broker rejected, or a leg with no touch. A closing basket doesn't (ADR 0017):
+an exit left undone leaves a position without its stop. Past its budget it
+goes on at the last reprice's room, and after a rejection or a missing touch
+it tries again a timeout later, until it fills or the market closes. A
+rejection starts its room over, since a limit too far past the touch may be
+what was refused (Nubra's aggressor check, NSE's price band on a cheap leg).
+The first time it goes on, it raises an alert. A failed basket ends the
+ticket. Nothing is sent once the market has closed: the ticket ends with what
+filled (`Closed`), and fails only if the basket's legs are unequal, since one
+leg can't be held as a position.
 
 Knows nothing about strategies, instrument models or brokers. A value: every
 transition returns the next execution, the commands for the venue, and where
@@ -50,9 +58,10 @@ class Policy:
     points: [room] past each leg's touch, twice that on a pair's net price. On 7 Dec the ATM pair's net
     moved against an order by more than 5 points within 2 s less than 1 time in 100. Each next order of a
     basket doubles the room, so a market that runs away is caught within a few orders, not chased."""
-    room: float = 2.5  # points past each leg's touch
+
+    room: float = 5.0  # points past each leg's touch: 5, 10, 20 (9 Dec: 2.5 missed on a fast move)
     timeout: float = 3.0  # seconds before an unfilled order is cancelled (UAT answered within 2 s)
-    max_reprices: int = 3
+    max_reprices: int = 2  # an opening basket's; a closing basket goes on at the last one's room
     max_completions: int = 3
     margin_wait: float = 3.0  # seconds a refused margin check is asked again
 
@@ -80,8 +89,14 @@ class BetweenOrders:
 
 
 @dataclass(frozen=True, slots=True)
+class Retrying:
+    """A closing basket's next order waits for [at]: its last was rejected, or a leg had no touch."""
+    at: float
+
+
+@dataclass(frozen=True, slots=True)
 class Running:
-    pass
+    alert: str | None = None  # why a closing basket goes on past where an opening one would fail
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +107,7 @@ class Done:
 @dataclass(frozen=True, slots=True)
 class Closed:
     """The market closed before the ticket was done; every basket's legs are level."""
+
     fills: tuple[BasketFill, ...]  # the finished baskets', then the current one's
 
 
@@ -113,11 +129,12 @@ class Execution:
     fill: BasketFill  # the current basket's, so far
     queue: tuple[Basket, ...] = ()  # the baskets after it
     done: tuple[BasketFill, ...] = ()
-    phase: AwaitingMargin | Working | BetweenOrders = BetweenOrders()
+    phase: AwaitingMargin | Working | BetweenOrders | Retrying = BetweenOrders()
     ids: int = 0  # order ids handed out for the current basket
     orders: int = 0  # orders for the whole of the current basket
     completions: int = 0
     closes_at: float = math.inf  # the market's close: no order is sent at or after it
+    persisting: bool = False  # a closing basket that went on where an opening one would have failed
 
     @property
     def basket(self) -> Basket:
@@ -129,8 +146,17 @@ type Step = tuple[Execution, tuple[Command, ...], Status]
 RUNNING = Running()
 
 
-def start(baskets: tuple[Basket, ...], book: Book, now: float, *, seq: int, policy: Policy, tick: float,
-          fee: Fee, closes_at: float = math.inf) -> Step:
+def start(
+    baskets: tuple[Basket, ...],
+    book: Book,
+    now: float,
+    *,
+    seq: int,
+    policy: Policy,
+    tick: float,
+    fee: Fee,
+    closes_at: float = math.inf,
+) -> Step:
     """Execute [baskets] in order; the first one's order ids use [seq], each next basket's one more."""
     first, *rest = baskets
     e = Execution(policy, tick, fee, seq, BasketFill.empty(first), tuple(rest), closes_at=closes_at)
@@ -144,13 +170,19 @@ def on_update(e: Execution, book: Book, now: float, update: OrderUpdate) -> Step
         return e, (), RUNNING
     fill, reported, priceless = _count_fills(e.fill, working.reported, update)
     if (priceless and update.closed) or any(q > leg.qty for q, leg in zip(fill.filled, e.basket.legs)):
-        return _fail(replace(e, fill=fill), f"the venue reported an impossible fill on {update.id}",
-                     () if update.closed else (Cancel(working.id),))
+        return _fail(
+            replace(e, fill=fill),
+            f"the venue reported an impossible fill on {update.id}",
+            () if update.closed else (Cancel(working.id),),
+        )
     if not update.closed:
         return replace(e, fill=fill, phase=replace(working, reported=reported)), (), RUNNING
     e = replace(e, fill=_charge_fees(fill, reported, e.fee), phase=BetweenOrders())
     if update.rejected:
-        return _fail(e, f"{update.id} rejected" + (f" ({update.reason})" if update.reason else ""))
+        reason = f"{update.id} rejected" + (f" ({update.reason})" if update.reason else "")
+        if e.basket.opens:
+            return _fail(e, reason)
+        return _retry(replace(e, orders=0, completions=0), now, reason)  # its room starts over
     return _advance(e, book, now)
 
 
@@ -171,9 +203,11 @@ def on_place_failed(e: Execution, failed: PlaceFailed) -> Step:
     return _fail(e, f"sending {failed.id} failed")
 
 
-def on_clock(e: Execution, now: float) -> Step:
+def on_clock(e: Execution, book: Book, now: float) -> Step:
     timeout = e.policy.timeout
     match e.phase:
+        case Retrying(at) if now >= at:
+            return _advance(replace(e, phase=BetweenOrders()), book, now)
         case AwaitingMargin(refused=True) as awaiting if now - awaiting.asked_at >= MARGIN_RECHECK_EVERY:
             asking = AwaitingMargin(awaiting.id, now, awaiting.since)
             return replace(e, phase=asking), (_check_margin(e, awaiting.id),), RUNNING
@@ -190,8 +224,9 @@ def on_clock(e: Execution, now: float) -> Step:
     return e, (), RUNNING
 
 
-def _count_fills(fill: BasketFill, reported: Mapping[Instrument, LegFill], update: OrderUpdate
-                 ) -> tuple[BasketFill, dict[Instrument, LegFill], bool]:
+def _count_fills(
+    fill: BasketFill, reported: Mapping[Instrument, LegFill], update: OrderUpdate
+) -> tuple[BasketFill, dict[Instrument, LegFill], bool]:
     """[fill] with what [update] adds to the order's fills [reported] so far, those fills after it, and
     whether a leg reported a fill without its price, which counts once the price comes."""
     leg_index = {leg.instrument: k for k, leg in enumerate(fill.basket.legs)}
@@ -237,6 +272,17 @@ def _fail(e: Execution, reason: str, commands: tuple[Command, ...] = ()) -> Step
     return e, commands, Failed(reason, (*e.done, e.fill))
 
 
+def _persist(e: Execution, reason: str) -> tuple[Execution, Running]:
+    """A closing basket goes on where an opening one would fail; the first time, it alerts [reason]."""
+    return (e, RUNNING) if e.persisting else (replace(e, persisting=True), Running(reason))
+
+
+def _retry(e: Execution, now: float, reason: str) -> Step:
+    """A closing basket's next order, a timeout from [now]."""
+    e, status = _persist(replace(e, phase=Retrying(now + e.policy.timeout)), reason)
+    return e, (), status
+
+
 def _begin(e: Execution, book: Book, now: float) -> Step:
     if not e.basket.opens:
         return _advance(e, book, now)
@@ -257,29 +303,51 @@ def _advance(e: Execution, book: Book, now: float) -> Step:
         return (e, (), Closed((*e.done, e.fill))) if level else _fail(e, "the market closed with the legs unequal")
     if complete:
         following, *rest = e.queue
-        return _begin(Execution(e.policy, e.tick, e.fee, e.seq + 1, BasketFill.empty(following), tuple(rest),
-                                (*e.done, e.fill), closes_at=e.closes_at), book, now)
+        return _begin(
+            Execution(
+                e.policy,
+                e.tick,
+                e.fee,
+                e.seq + 1,
+                BasketFill.empty(following),
+                tuple(rest),
+                (*e.done, e.fill),
+                closes_at=e.closes_at,
+            ),
+            book,
+            now,
+        )
     if level:
-        e = replace(e, orders=e.orders + 1)
-        if e.orders > 1 + e.policy.max_reprices:
-            return _fail(e, "reprices exhausted")
-        return _place(e, book, now, list(zip(legs, missing)))
-    e = replace(e, completions=e.completions + 1)
-    if e.completions > e.policy.max_completions:
-        return _fail(e, "leg completion exhausted")
-    return _place(e, book, now, [(leg, m - least) for leg, m in zip(legs, missing) if m > least])
+        e, reason = replace(e, orders=e.orders + 1), "reprices exhausted"
+        spent = e.orders > 1 + e.policy.max_reprices
+        wanted = list(zip(legs, missing))
+    else:
+        e, reason = replace(e, completions=e.completions + 1), "leg completion exhausted"
+        spent = e.completions > e.policy.max_completions
+        wanted = [(leg, m - least) for leg, m in zip(legs, missing) if m > least]
+    if not spent:
+        return _place(e, book, now, wanted)
+    if e.basket.opens:
+        return _fail(e, reason)
+    e, status = _persist(e, reason)
+    e, commands, _ = _place(e, book, now, wanted)  # running: a closing basket's order, or its retry
+    return e, commands, status
 
 
 def _place(e: Execution, book: Book, now: float, legs: list[tuple[Leg, int]]) -> Step:
     """One order for [legs], each leg's limit past its touch by the policy's room, doubled for every order
-    the basket sent before; a sell is never below one tick."""
+    the basket sent before; a closing basket's no more than its last reprice's, since it goes on past
+    them. A sell is never below one tick."""
     widen = 2 ** (e.orders + e.completions - 1)
+    if not e.basket.opens:
+        widen = min(widen, 2 ** e.policy.max_reprices)
     order = []
     for leg, qty in legs:
         touch = book.executable(leg.instrument, leg.side)
         if touch is None:
             missing = leg.instrument
-            return _fail(e, f"no touch for {missing.expiry} {missing.strike} {missing.right}")
+            reason = f"no touch for {missing.expiry} {missing.strike} {missing.right}"
+            return _fail(e, reason) if e.basket.opens else _retry(e, now, reason)
         room = e.policy.room * widen
         limit = touch + room if leg.side is Side.BUY else max(e.tick, touch - room)
         order.append(OrderLeg(leg.instrument, leg.side, qty, limit))

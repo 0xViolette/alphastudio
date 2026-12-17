@@ -1,4 +1,4 @@
-"""Plain JSON for the values a live run logs (protocol/events.md): a dataclass
+"""Plain JSON for the values a live run logs (docs/protocol/events.md): a dataclass
 is an object of its fields, a tuple or sequence a list, an enum its value, a
 mapping a list of [key, value] pairs. `load` reads a value back by its type.
 One codec for the event log, the input log, the header's config and the
@@ -6,7 +6,7 @@ shadow records."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import fields, is_dataclass
 from enum import Enum
 from functools import cache
@@ -29,32 +29,59 @@ def dump(value: Any) -> Any:
 
 def load(tp: Any, data: Any) -> Any:
     """[data] as a value of type [tp]."""
+    return _decoder(tp)(data)
+
+
+@cache
+def _decoder(tp: Any) -> Callable[[Any], Any]:
+    """What reads data as a value of type [tp]: worked out once per type, since a log reads the same few
+    types over and over."""
     if isinstance(tp, TypeAliasType):
-        tp = tp.__value__
+        return _decoder(tp.__value__)
     origin, args = get_origin(tp), get_args(tp)
     if origin in (Union, UnionType):
-        if data is None and NoneType in args:
-            return None
-        options = [a for a in args if a is not NoneType]
+        options = tuple(a for a in args if a is not NoneType)
         if len(options) == 1:
-            return load(options[0], data)
-        if type(data) in options:  # a union of plain values
-            return data
-        raise TypeError(f"can't tell which of {tp} {data!r} is")
+            option = _decoder(options[0])
+            return lambda data: None if data is None else option(data)
+
+        def plain(data):  # a union of plain values
+            if (data is None and NoneType in args) or type(data) in options:
+                return data
+            raise TypeError(f"can't tell which of {tp} {data!r} is")
+        return plain
     if origin is tuple:
         if len(args) == 2 and args[1] is Ellipsis:
-            return tuple(load(args[0], d) for d in data)
-        return tuple(load(a, d) for a, d in zip(args, data, strict=True))
+            return _sequence(args[0])
+        if all(a is float for a in args):  # a candle, a close: the bulk of a history reply
+            def floats(data):
+                if len(data) != len(args):
+                    raise ValueError(f"{tp} has {len(args)} items, not {len(data)}: {data!r}")
+                return tuple(map(float, data))
+            return floats
+        items = tuple(_decoder(a) for a in args)
+        return lambda data: tuple(item(d) for item, d in zip(items, data, strict=True))
     if origin in (Mapping, dict):
-        return {load(args[0], k): load(args[1], v) for k, v in data}
+        key, value = _decoder(args[0]), _decoder(args[1])
+        return lambda data: {key(k): value(v) for k, v in data}
     if origin is Sequence:
-        return tuple(load(args[0], d) for d in data)
+        return _sequence(args[0])
     if isinstance(tp, type) and issubclass(tp, Enum):
-        return tp(data)
+        return tp
     if is_dataclass(tp):
-        return tp(**{name: load(hint, data[name]) for name, hint in _fields(tp) if name in data})
+        decoders = tuple((name, _decoder(hint)) for name, hint in _fields(tp))
+        return lambda data: tp(**{name: decode(data[name]) for name, decode in decoders if name in data})
     if tp is float:
-        return float(data)
+        return float
+    return _same
+
+
+def _sequence(item: Any) -> Callable[[Any], tuple]:
+    decode = _decoder(item)
+    return lambda data: tuple(map(decode, data))
+
+
+def _same(data: Any) -> Any:
     return data
 
 

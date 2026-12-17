@@ -148,6 +148,11 @@ class Reconnect:
 
 
 @dataclass(frozen=True, slots=True)
+class ReconnectVenue:
+    """Connect the venue's order updates again: they stayed down in session."""
+
+
+@dataclass(frozen=True, slots=True)
 class Subscribe:
     instruments: tuple[Instrument, ...]
 
@@ -191,5 +196,8 @@ class Venue(Protocol):
     def margin_ok(self, order: CheckMargin) -> bool: ...
 
     def positions(self) -> Positions: ...
+
+    def reconnect(self) -> None:
+        """Connect the order updates again, without holding up the caller."""
 
     def close(self) -> None: ...

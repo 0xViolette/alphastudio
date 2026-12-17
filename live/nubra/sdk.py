@@ -10,8 +10,10 @@ Everything else talks to a `Nubra` and never sees the SDK's classes."""
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import os
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -25,6 +27,8 @@ from nubra_python_sdk.trading.trading_data import NubraTrader
 
 PAISE = 100.0
 HTTP_TIMEOUT = 15.0  # seconds to connect, and between bytes of the answer
+
+CLOSING = 2.0  # seconds a connection gets to say goodbye
 
 
 def seconds(timestamp: float) -> float:
@@ -62,6 +66,39 @@ def with_timeout[M](module: M) -> M:
     request = session.request
     session.request = lambda method, url, **kwargs: request(method, url, **{"timeout": HTTP_TIMEOUT, **kwargs})
     return module
+
+
+def close_socket(socket) -> None:
+    """Close one of the SDK's sockets for good. Its own `close` only marks the connection closed, so each
+    socket dropped left a connection, a thread and an event loop behind. Here the connection is closed on
+    the socket's own loop, and what is left is cleared up on a thread once the socket's has ended, which can
+    take a while on a dead network and must not hold up a reconnect."""
+    thread, loop, ws, session = socket._thread, socket.loop, socket.ws, socket.session
+    socket.keep_alive = False  # whatever wakes it now, it stops
+    socket.ws = socket.session = None  # ours to close: the SDK would only mark them
+    if thread.is_alive() and ws is not None:
+        loop.call_soon_threadsafe(lambda: loop.create_task(ws.close()))
+
+    async def finish() -> None:
+        """The close begun above, which ending the thread cut short, then the session."""
+        if pending := asyncio.all_tasks() - {asyncio.current_task()}:
+            _, late = await asyncio.wait(pending, timeout=CLOSING)
+            for task in late:
+                task.cancel()
+        if session is not None:
+            await session.close()
+        await asyncio.sleep(0.05)  # the transports close in the loop's next turns
+
+    def clear_up() -> None:
+        if thread.ident is not None:
+            thread.join()
+        loop.run_until_complete(finish())
+        loop.close()
+
+    if (orders := getattr(socket, "main_order_queue", None)) is not None:
+        orders.put(None)  # its dispatcher waits on the queue, and looks at keep_alive only after an item
+    socket.close()
+    threading.Thread(target=clear_up, daemon=True).start()
 
 
 ProdSdk = isolated_sdk("ProdSdk", "auth_prod.db")

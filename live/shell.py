@@ -16,18 +16,20 @@ every reply is the logged one."""
 
 from __future__ import annotations
 
+import logging
+import math
 import queue
 import subprocess
-import sys
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import replace
 
-from live import engine, runs
+from live import engine, inputs, runs, status
 from live.broker import (Cancel, CheckMargin, Feed, FetchHistory, Margin, Market, Place, PlaceFailed, Reconnect,
-                         RequestOrder, RequestPositions, Subscribe, Venue)
+                         ReconnectVenue, RequestOrder, RequestPositions, Subscribe, Venue)
 from live.engine import Alert, Config, Event, Info, Record, Refuse, State
-from live.facts import Halted, Stepped
+from live.facts import Halted, Rolled, RollPlanned, SessionChanged, Stepped
 from live.protocol import ProtocolError
 from live.runs import Header, Run
 from live.strategy import StrategyDied, StrategyProcess
@@ -41,15 +43,31 @@ class Refused(Exception):
     """The run can't start, or a resume can't go on."""
 
 
+NOTIFICATION_TIMEOUT = 30.0  # seconds before a notification still not shown is given up
+
+
+def notification(text: str) -> list[str]:
+    """The command that shows [text] as a macOS notification. The script takes the text as its argument,
+    so nothing in it (a quote, a backslash) can break the script."""
+    script = ["on run argv", 'display notification (item 1 of argv) with title "rheo-live"', "end run"]
+    return ["osascript", *(part for line in script for part in ("-e", line)), text]
+
+
+def show(command: list[str]) -> None:
+    try:
+        subprocess.run(command, capture_output=True, timeout=NOTIFICATION_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        pass
+
+
 def notify(text: str) -> None:
-    """The operator hears of it now: stderr and a macOS notification."""
-    print(text, file=sys.stderr, flush=True)
-    script = f'display notification "{text.replace(chr(34), chr(39))}" with title "rheo-live"'
-    subprocess.run(["osascript", "-e", script], capture_output=True)
+    """The operator hears of it now: a log line, and a macOS notification shown on a thread of its own, since
+    the loop must never wait for one (on 11 Dec one took 34 s, and the run stood still)."""
+    logging.getLogger("run").warning(text)
+    threading.Thread(target=show, args=(notification(text),), daemon=True).start()
 
 
-def say(text: str) -> None:
-    print(text, file=sys.stderr, flush=True)
+say = logging.getLogger("run").info  # what the run tells the operator: the Terminal and console.log
 
 
 def close_all(*closers: Callable[[], object]) -> None:
@@ -73,7 +91,8 @@ class Shell:
         self.notify = notify
         self.queue: queue.Queue[Event] = queue.Queue()
         self.log = runs.appender(run.events_file)
-        self.inputs = runs.appender(run.inputs_file)
+        self.inputs = inputs.InputLog(run, notify)
+        self.said_at = -math.inf  # when the status was last written
 
     @classmethod
     def fresh(cls, run: Run, process: StrategyProcess, feed: Feed, venue: Venue, config: Config, build: str,
@@ -92,15 +111,38 @@ class Shell:
     @classmethod
     def resume(cls, run: Run, process: StrategyProcess, feed: Feed, venue: Venue, **kwargs) -> Shell:
         """The run rebuilt from its log; the strategy process told everything it was told before."""
-        header, facts = run.header, run.facts()
-        state = engine.restore(header.config, header.front, roll_schedule(header, feed.market()),
-                               [line.value for line in run.lines()])
+        header, lines = run.header, list(run.lines())
+        logged_values = [line.value for line in lines]
+        roll_times = {line.value.expiry: line.at for line in lines if isinstance(line.value, Rolled)}
+        state = engine.restore(header.config, header.front, roll_schedule(header, feed.market()), logged_values,
+                               roll_times)
         process.call(engine.hello(header.config))
-        for n, (value, logged) in enumerate(engine.conversation(facts)):
+        for n, (value, logged) in enumerate(engine.conversation(runs.facts(logged_values))):
             if (reply := process.call(value)) != logged:
                 raise Refused(f"resume: the strategy's reply to input {n} differs from the log: {reply} ≠ {logged}")
         say(f"resumed {run.name}" + (f", halted: {state.halted}" if state.halted else ""))
-        return cls(run, engine.start(state, fresh=False), process, feed, venue, **kwargs)
+        shell = cls(run, engine.start(state, fresh=False), process, feed, venue, **kwargs)
+        shell.keep_hours(time.time())
+        return shell
+
+    def keep_hours(self, now: float) -> None:
+        """Before the start: a run whose hours are out of date takes the market's (F&O to 15:40 from 3 Aug
+        2026, to 15:45 from 7 Dec), logged so every later resume keeps them."""
+        session = self.state.config.bars.session
+        if session is None or session == cal.NSE:
+            return
+        changed = SessionChanged(cal.NSE)
+        self.state = engine.change_session(self.state, changed)
+        self.log.write(runs.logged_line(now, changed))
+        changes = ", ".join(f"to {cal.show(cal.at(day, close))[-5:]} from {cal.date_of_day(day)}"
+                            for day, close in cal.NSE.f_and_o)
+        say(f"the market's hours changed: F&O now trades past the cash close, {changes}")
+
+    def plan_roll(self, planned: RollPlanned, now: float) -> None:
+        """Before the start: when the next rollover is, as the operator said."""
+        self.state = engine.plan_roll(self.state, planned)
+        self.log.write(runs.logged_line(now, planned))
+        say(f"the rollover to {planned.expiry} is at {cal.show(planned.time)}")
 
     # The loop ---------------------------------------------------------------
 
@@ -116,6 +158,9 @@ class Shell:
             if now >= next_tick:
                 next_tick = now + CLOCK_PERIOD
                 self.deliver(engine.Clock(now))
+                if now - self.said_at >= status.EVERY:
+                    self.said_at = now
+                    status.write(self.run, status.of(self.state, running=True))
                 continue
             try:
                 event = self.queue.get(timeout=next_tick - now)
@@ -130,11 +175,13 @@ class Shell:
 
     def close(self) -> None:
         close_all(self.feed.close, self.venue.close, self.process.close, self.log.close, self.inputs.close)
+        if self.said_at > -math.inf:
+            status.write(self.run, status.of(self.state, running=False))
 
     # One event --------------------------------------------------------------
 
     def deliver(self, event: Event) -> None:
-        self.inputs.write(runs.input_line(event))
+        self.inputs.write(event)
         try:
             self.state, effects = engine.run(self.state, event, self.process.call)
         except (StrategyDied, ProtocolError) as error:  # a reply of the wrong shape: the process can't be trusted
@@ -170,6 +217,8 @@ class Shell:
                 self.answer(lambda: self.feed.subscribe(instruments), None)
             case Reconnect():
                 self.answer(self.feed.reconnect, None)
+            case ReconnectVenue():
+                self.answer(self.venue.reconnect, None)
             case FetchHistory(request):
                 self.deliver(self.answer(lambda: self.feed.history(request), HistoryReply(request.id)))
             case Place(id=id):

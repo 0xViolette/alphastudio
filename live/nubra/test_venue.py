@@ -3,8 +3,10 @@
 import unittest
 from dataclasses import replace
 from types import SimpleNamespace as NS
+from unittest import mock
 
 from live.broker import CheckMargin, Holding, LegFill, OrderLeg, OrderUpdate, Place, Positions, VenueStatus
+from live.nubra import venue as nubra_venue
 from live.nubra.contracts import Contracts
 from live.nubra.sdk import Nubra
 from nubra_python_sdk.interceptor.errors import BadRequestError
@@ -314,6 +316,64 @@ class VenueTest(unittest.TestCase):
     def test_positions(self):
         v = venue()
         self.assertEqual([holding.qty for holding in v.positions().holdings], [65, -65])
+
+    def test_warming_asks_nubra_for_the_open_orders(self):
+        v = venue()
+        asked = []
+        v.trader.orders = lambda status, strat_tags: asked.append((status, strat_tags)) or []
+        v.warm()
+        self.assertEqual(asked, [("OPEN", ["rheo-baseline"])])
+
+    def test_warming_is_skipped_while_an_order_is_being_placed(self):
+        v = venue()
+        v.trader.orders = lambda status, strat_tags: self.fail("warmed during a place")
+        v.trader.before_return = v.warm
+        v.place(Place("e1", LONG))
+
+    def test_a_failed_warming_is_only_said(self):
+        v = venue()
+        v.trader.orders = mock.Mock(side_effect=ConnectionError("down"))
+        v.warm()
+        v.warm()  # the connection is free again
+        self.assertEqual(v.trader.orders.call_count, 2)
+
+    def test_close_stops_the_warming(self):
+        with (mock.patch.object(nubra_venue.orderupdate, "OrderUpdate", FakeOrderSocket),
+              mock.patch.object(nubra_venue, "close_socket", FakeOrderSocket.close)):
+            v = venue()
+            v.start(v.out.append)
+            v.close()
+        self.assertTrue(v.stopped.is_set())
+
+    def test_a_reconnect_makes_a_new_order_socket_and_listens_only_to_it(self):
+        with (mock.patch.object(nubra_venue.orderupdate, "OrderUpdate", FakeOrderSocket),
+              mock.patch.object(nubra_venue, "close_socket", FakeOrderSocket.close)):
+            v = venue()
+            v.start(v.out.append)
+            first = v.socket
+            v.reconnect()
+            with v.reconnecting:  # until the reconnect's thread is done
+                second = v.socket
+        self.assertTrue(first.closed and second.connected)
+        first.on_connect("late")
+        first.on_close("late")
+        second.on_connect("WebSocket Connected!")
+        self.assertEqual(drain(v.out), [VenueStatus(connected=True)])  # the old socket's close went unheard
+
+
+class FakeOrderSocket:
+    """The SDK's order-update socket: connects at once, and its close calls on_close like the SDK's."""
+
+    def __init__(self, client, on_order_update, on_trade_update, on_error, on_connect, on_close):
+        self.on_connect, self.on_close = on_connect, on_close
+        self.connected = self.closed = False
+
+    def connect(self):
+        self.connected = True
+
+    def close(self):
+        self.closed = True
+        self.on_close("WebSocket closed")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""The strategy protocol's codec against the golden transcript (protocol/strategy.golden.ndjson), and the
+"""The strategy protocol's codec against the golden transcript (docs/protocol/strategy.golden.ndjson), and the
 strategy process: the same conversation with a real `serve` process, and how it ends."""
 
 import json
@@ -10,7 +10,7 @@ from live import protocol
 from live.strategy import StrategyDied, StrategyProcess
 from live.test_engine import STRATEGIES
 
-GOLDEN = Path(__file__).resolve().parent.parent / "protocol/strategy.golden.ndjson"
+GOLDEN = Path(__file__).resolve().parent.parent / "docs/protocol/strategy.golden.ndjson"
 
 
 def golden():

@@ -4,31 +4,34 @@ on history and goes long; it is resumed and exits; a resume that disagrees with 
 survives a restart until reset; failing broker calls halt; and the views read the log."""
 
 import io
-import json
 import math
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
 from rich.console import Console
 
-from analytics.backtest import ROOT
-from live import report, runs, tables, workflows
-from live.broker import Holding, Index, Market, Positions, Quote
+from live import engine, inputs, report, runs, shell, status, tape, workflows
+from live.broker import Holding, Index, Margin, Market, OrderUpdate, Positions, Quote
 from live.engine import Clock, Config
-from live.facts import Executed, Halted, Stepped
+from live.facts import Executed, Halted, RollFilled, Rolled, RollPlanned, SessionChanged, Stepped
+from live.fixtures import RunsTestCase
 from live.shell import Refused, Shell
 from live.simulated import Simulated, SimulatedVenue
 from live.strategy import StrategyDied, StrategyProcess
 from live.test_engine import STRATEGIES
 from market import calendar as cal
 from market import fees
+from market.bars import BarRules
 from market.history import HistoryReply, HistoryRequest
 from market.instrument import Instrument, Pair, atm
+from workspace import ROOT
 
 EXPIRY = "20261229"
 MARKET = Market(("20261201", "20261208", EXPIRY, "20270126", "20270223"), 65.0, 0.05)
@@ -51,7 +54,7 @@ def market(t: float, p: float) -> list:
     subscribed."""
     pairs = [Pair(EXPIRY, int(atm(p, 100)) + 100 * k) for k in range(-2, 3)]
     legs = [leg for pair in pairs for leg in (pair.put, pair.call)]
-    return [Index(t, p), *(Quote(t, i, leg_price(i, p) - 0.5, leg_price(i, p) + 0.5) for i in legs)]
+    return [Index(t, float(p)), *(Quote(t, i, leg_price(i, p) - 0.5, leg_price(i, p) + 0.5) for i in legs)]
 
 
 class ScriptedFeed:
@@ -90,12 +93,9 @@ class ScriptedFeed:
         shell.pump()
 
 
-class ShellTest(unittest.TestCase):
+class ShellTest(RunsTestCase):
     def setUp(self):
-        root = Path(tempfile.mkdtemp())
-        patcher = mock.patch.object(runs, "RUNS", root)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        super().setUp()
         self.venue, self.alerts = Simulated(), []
         self.run = runs.new("uat", "long_breakout")
 
@@ -130,9 +130,21 @@ class ShellTest(unittest.TestCase):
         self.assertEqual((executed.id, executed.pairs, executed.units), ("long", (Pair(EXPIRY, 25100),), 65))
         status = self.run.status()
         self.assertEqual((status.lots, status.last_bar, status.halted), (1.0, cal.at(DAY, cal.hm(10, 30)), None))
-        events = [json.loads(line)["event"] for line in self.run.inputs_file.read_text().splitlines()]
-        self.assertEqual(events[:2], ["Clock", "Positions"])
-        self.assertIn("HistoryReply", events)
+
+    def test_every_event_the_engine_received_reads_back_in_order(self):
+        received = []
+        step = engine.run
+        with mock.patch.object(engine, "run", side_effect=lambda state, event, call: (
+                received.append(event), step(state, event, call))[1]):
+            self.session()
+        self.assertEqual([type(event) for event in received if not isinstance(event, Clock | Index | Quote)],
+                         [Positions, HistoryReply, HistoryReply, Margin, OrderUpdate, Positions])
+        self.assertEqual(sum(isinstance(event, Quote) for event in received), 30)
+        self.assertEqual(list(inputs.events(self.run)), received)
+        self.assertNotIn("Quote", self.run.inputs_file.read_text())
+        tape.finish()  # and from Parquet just the same
+        self.assertEqual([path.name for path in tape.folder().glob("2026*")], ["2026-11-24.parquet"])
+        self.assertEqual(list(inputs.events(self.run)), received)
 
     def test_a_resumed_run_replays_reconciles_and_trades_on(self):
         self.session()
@@ -143,6 +155,82 @@ class ShellTest(unittest.TestCase):
         self.assertEqual([f.id for f in self.run.facts() if isinstance(f, Executed)], ["long", "exit"])
         self.assertEqual(self.run.status().lots, 0.0)
         self.assertEqual(self.alerts, [])
+
+    def test_a_resume_uses_the_logged_switch_time_only_after_roll_filled(self):
+        shell, _ = self.shell(fresh=True)
+        roll = shell.state.rolls[0]
+        switch = roll.at + 301.25
+        shell.log.write(runs.logged_line(switch, Rolled(roll.expiry, 25000., 25100.)))
+        shell.close()
+        partial, _ = self.shell(fresh=False)
+        self.assertIsNone(partial.state.last_roll)
+        partial.log.write(runs.logged_line(switch + 65, RollFilled((), (), None, 0)))
+        partial.close()
+        again, _ = self.shell(fresh=False)
+        self.assertEqual(again.state.last_roll.at, switch)
+        self.assertEqual(again.state.last_roll.gap, 100.)
+
+    def test_the_roll_day_the_operator_gave_survives_a_restart(self):
+        shell, feed = self.shell(fresh=True)
+        (roll, *_), friday = shell.state.rolls, cal.at(cal.day_of_date("20261225"), cal.hm(15, 20))
+        shell.plan_roll(RollPlanned(roll.expiry, friday), NOW)
+        feed.play(shell, [Clock(NOW), Clock(NOW + 0.25), *market(NOW + 60, 25010), Clock(NOW + 1800)])
+        shell.close()
+        again, _ = self.shell(fresh=False)
+        self.assertEqual((again.state.rolls[0].at, again.state.rolls[0].confirmed), (friday, True))
+        self.assertEqual(again.state.rolls[0].deadline, roll.deadline)
+
+    def test_a_run_started_before_f_and_o_closed_at_1545_takes_the_new_hours_once_on_resuming(self):
+        old_hours = replace(CONFIG, bars=BarRules(session=cal.Session()))
+        shell, feed = self.shell(fresh=True, config=old_hours)
+        feed.play(shell, [Clock(NOW), Clock(NOW + 0.25), *market(NOW + 60, 25010), Clock(NOW + 1800)])
+        shell.close()
+        self.assertEqual(self.run.session(), cal.Session())
+        again, _ = self.shell(fresh=False)
+        again.close()
+        self.assertEqual((again.state.config.bars.session, self.run.session()), (cal.NSE, cal.NSE))
+        self.assertEqual(self.run.header.config.bars.session, cal.Session())  # the header is never rewritten
+        third, _ = self.shell(fresh=False)
+        third.close()
+        self.assertEqual(third.state.config.bars.session, cal.NSE)
+        self.assertEqual(sum(isinstance(f, SessionChanged) for f in self.run.facts()), 1)
+
+    def test_a_last_bar_at_the_old_close_gets_no_short_bar_after_it(self):
+        """F&O closed at 15:40 that day; the run's bar ended at 15:30, as its hours had it."""
+        start, close = cal.at(DAY, cal.hm(15, 5)), cal.at(DAY, cal.hm(15, 30))
+        shell, feed = self.shell(fresh=True, config=replace(CONFIG, bars=BarRules(session=cal.Session())))
+        feed.play(shell, [Clock(start), Clock(start + 0.25), *market(start + 60, 25010), Clock(close + 5)])
+        shell.close()
+        for _ in range(2):  # the second resume reads the change from the log
+            again, feed = self.shell(fresh=False)
+            self.assertEqual(again.state.bars.ends, cal.at(DAY, cal.hm(15, 40)))
+            again.close()
+        again, feed = self.shell(fresh=False)
+        morning = cal.at(DAY + 1, cal.hm(10, 0)) + 5
+        feed.play(again, [Clock(morning), Clock(morning + 0.25)])
+        again.close()
+        bars = [cal.show(f.record.bar.timestamp) for f in self.run.facts() if isinstance(f, Stepped) and f.kind != "warmup"]
+        self.assertEqual(bars, ["2026-11-24 15:30", "2026-11-25 09:30", "2026-11-25 10:00"])
+
+    def test_a_resumed_run_on_the_new_hours_runs_its_1500_bar_to_f_and_os_close(self):
+        """F&O closed at 15:40 that day: the bars take the new hours too, not only the run's config."""
+        shell, feed = self.shell(fresh=True, config=replace(CONFIG, bars=BarRules(session=cal.Session())))
+        feed.play(shell, [Clock(NOW), Clock(NOW + 0.25), *market(NOW + 60, 25010), Clock(NOW + 1800)])
+        shell.close()
+        again, feed = self.shell(fresh=False)
+        start, close = cal.at(DAY, cal.hm(14, 55)), cal.at(DAY, cal.hm(15, 40))
+        feed.play(again, [Clock(start), Clock(start + 0.25), *market(start + 60, 25010), Clock(start + 300 + 5),
+                          *market(start + 600, 25015), *market(close - 60, 25020), Clock(close + 5)])
+        again.close()
+        bars = [cal.show(f.record.bar.timestamp) for f in self.run.facts() if isinstance(f, Stepped) and f.kind == "live"]
+        self.assertEqual(bars[-1], "2026-11-24 15:40")
+        self.assertNotIn("2026-11-24 15:30", bars)
+
+    def test_a_run_on_the_current_hours_logs_no_change(self):
+        self.session()
+        again, _ = self.shell(fresh=False)
+        again.close()
+        self.assertEqual([f for f in self.run.facts() if isinstance(f, SessionChanged)], [])
 
     def test_a_resume_refuses_a_log_the_strategy_disagrees_with(self):
         self.session()
@@ -207,23 +295,40 @@ class ShellTest(unittest.TestCase):
 
     def test_only_the_build_that_ran_it_writes_a_runs_shadow(self):
         self.session()  # its header's build is "abc"
-        with redirect_stdout(io.StringIO()):
-            workflows.shadow(self.run, STRATEGIES)
+        with mock.patch.object(workflows, "build", return_value=STRATEGIES):
+            workflows.shadow(self.run, [line.value for line in self.run.lines()])
         self.assertFalse(self.run.shadow_file.exists())
 
     def test_the_views_read_the_log(self):
         self.session()
-        runs.shadow(self.run, [STRATEGIES, "long_breakout", "shadow"])
-        (step,) = [s for s in self.run.steps() if s.kind == "live"]
+        lines = list(self.run.lines())
+        values = [line.value for line in lines]
+        runs.shadow(self.run, values, [STRATEGIES, "long_breakout", "shadow"])
+        (step,) = [s for s in runs.steps(values, self.run.shadow_records()) if s.kind == "live"]
         self.assertEqual([f.id for f in step.shadow.fills], ["long"])
         out = io.StringIO()
-        report.show(self.run, Console(file=out, width=200))
+        report.show(self.run, lines, Console(file=out, width=200))
         text = out.getvalue()
         self.assertIn("1 live", text)
         self.assertIn("decisions over 1 bars: fills agree on 1, differ on 0", text)
-        self.assertEqual([r["kind"] for r in tables.activity_rows(self.run)], ["place", "closed", "fill"])
-        (row,) = tables.bar_rows(self.run)
-        self.assertEqual((row["lots"], row["backtest_lots"]), (1.0, 1.0))
+        self.assertEqual((step.record.ledger.lots, step.shadow.ledger.lots), (1.0, 1.0))
+
+    def test_the_status_follows_the_loop_and_says_when_the_run_stopped(self):
+        shell, _ = self.shell(fresh=True)
+        with self.assertRaises(KeyboardInterrupt):
+            shell.loop(clock=mock.Mock(side_effect=[NOW, NOW + 0.25, NOW + 0.5, KeyboardInterrupt]))
+        said = status.read(self.run)
+        self.assertEqual((said.running, said.position, said.halted), (True, "flat", None))
+        shell.close()
+        self.assertFalse(status.read(self.run).running)
+
+    def test_a_damaged_latest_run_refuses_a_start(self):
+        self.run.path.mkdir(parents=True)
+        self.run.events_file.write_text("")
+        with mock.patch.object(workflows, "build", return_value=Path("exe")), self.assertLogs("run", "INFO") as said:
+            self.assertEqual(workflows.trade(workflows.UAT, "long_breakout", None, False, Path("nubra")),
+                             workflows.REFUSED)
+        self.assertIn("may hold a position", said.output[0])
 
     def test_the_venue_holds_what_the_run_bought(self):
         self.session()
@@ -236,7 +341,52 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class TradeWorkflowTest(unittest.TestCase):
+class NotifyTest(unittest.TestCase):
+    def test_an_alert_never_waits_for_its_notification(self):
+        """On 11 Dec one macOS notification took 34 s, and the run's loop stood still meanwhile."""
+        with mock.patch.object(shell, "notification", lambda text: ["sleep", "2"]), redirect_stderr(io.StringIO()):
+            started = time.monotonic()
+            shell.notify("paused: stale quotes")
+        self.assertLess(time.monotonic() - started, 1.0)
+
+    def test_an_alert_reaches_the_notification_as_written(self):
+        """A backslash inside the script broke it, and the notification never showed."""
+        text = 'refused: ValueError("bad\\path") \'quoted\''
+        command = shell.notification(text)
+        self.assertEqual(command[-1], text)  # an argument of its own, never part of the script
+        self.assertNotIn("bad", " ".join(command[:-1]))
+
+
+class ConfirmRollTest(unittest.TestCase):
+    JAN = "20270126"
+    PLANNED = cal.at(cal.day_of_date("20261228"), cal.hm(15, 20))  # the Monday before expiry
+
+    def confirm(self, now, closed=(), state=None):
+        """What is asked [now], and the answer it makes, with the market [closed] on those days."""
+        asked = []
+        state = state or engine.create(CONFIG, EXPIRY, cal.schedule(cal.Rolls(), EXPIRY, [self.JAN]))
+        planned = workflows.confirm_roll(state, now, lambda at: (asked.append(cal.date(at)),
+                                                                 cal.date(at) not in closed)[1])
+        return asked, planned
+
+    def test_asked_only_in_the_week_before(self):
+        monday = cal.at(cal.day_of_date("20261221"), 0)
+        self.assertEqual(self.confirm(monday - 1), ([], None))
+        self.assertEqual(self.confirm(self.PLANNED), ([], None))
+        self.assertEqual(self.confirm(monday + cal.hm(9, 0)),
+                         (["20261228"], RollPlanned(self.JAN, self.PLANNED)))
+
+    def test_a_holiday_moves_it_to_the_session_before(self):
+        asked, planned = self.confirm(self.PLANNED - 6 * cal.DAY, closed=("20261228", "20261225"))
+        self.assertEqual((asked, cal.show(planned.time)), (["20261228", "20261225", "20261224"], "2026-12-24 15:20"))
+
+    def test_an_answer_is_not_asked_for_again(self):
+        _, planned = self.confirm(self.PLANNED - cal.DAY)
+        state = engine.restore(CONFIG, EXPIRY, cal.schedule(cal.Rolls(), EXPIRY, [self.JAN]), [planned])
+        self.assertEqual(self.confirm(self.PLANNED - cal.DAY, state=state), ([], None))
+
+
+class TradeWorkflowTest(RunsTestCase):
     def test_capital_must_be_a_positive_amount(self):
         for capital in (0.0, -1.0, math.nan, math.inf):
             self.assertEqual(workflows.trade(workflows.UAT, "chandelier", capital, True, Path("nubra")),
@@ -260,7 +410,25 @@ except KeyboardInterrupt:
     print("cancelling the open orders")
 """
         subprocess.run([sys.executable, "-c", script], cwd=ROOT, check=True, timeout=30)
-        self.assertEqual((path / "hangup.log").read_text(), "cancelling the open orders\n")
+        self.assertEqual((path / "console.log").read_text(), "cancelling the open orders\n")
+
+    def test_a_crash_stops_the_run_like_any_other_and_is_heard(self):
+        home = Path(tempfile.mkdtemp())
+        executable = home / "strategy.exe"
+        executable.write_text("")
+        run = runs.Run(home / "run")
+        with (mock.patch.object(workflows, "build", return_value=executable),
+              mock.patch.object(workflows.runs, "latest", return_value=None),
+              mock.patch.object(workflows.runs, "new", return_value=run),
+              mock.patch.object(workflows.runs, "lock", return_value=io.StringIO()),
+              mock.patch.object(workflows, "connect_nubra", side_effect=RuntimeError("a bug")),
+              mock.patch.object(workflows, "keep_awake"), mock.patch.object(workflows.watchdog, "beside"),
+              mock.patch.object(workflows, "stop_on_signals", return_value=lambda: None),
+              mock.patch.object(workflows, "notify") as notify):
+            code = workflows.trade(workflows.UAT, "chandelier", None, True, home)
+        self.assertEqual(code, workflows.FAILED)
+        notify.assert_called_once_with("crashed: RuntimeError('a bug')")
+        self.assertFalse(run.path.exists())  # a fresh start that never began leaves nothing behind
 
     def test_a_fresh_prod_run_needs_its_capital(self):
         with (mock.patch.object(workflows, "build", return_value=Path("exe")),

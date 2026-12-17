@@ -1,10 +1,18 @@
 """The feed's translations: no login, no network."""
 
+import asyncio
+import gc
+import threading
+import time
 import unittest
+import warnings
 from types import SimpleNamespace as NS
 from unittest import mock
 
 import pandas as pd
+from aiohttp import web
+from nubra_python_sdk.ticker.orderupdate import OrderUpdate as OrderSocket
+from nubra_python_sdk.ticker.websocketdata import NubraDataSocket
 from nubra_python_sdk.start_sdk import InitNubraSdk
 
 from live.broker import Index, Market, Quote
@@ -12,7 +20,7 @@ from live.nubra import feed as nubra_feed
 from live.nubra.contracts import Contracts, from_master
 from live.nubra.feed import NubraFeed, quote
 from live.nubra.history import MinuteHistory
-from live.nubra.sdk import HTTP_TIMEOUT, Nubra, bound, isolated_sdk, seconds, with_timeout
+from live.nubra.sdk import HTTP_TIMEOUT, Nubra, bound, close_socket, isolated_sdk, seconds, with_timeout
 from market.history import HistoryReply, HistoryRequest
 from market.instrument import Instrument
 
@@ -99,7 +107,8 @@ class FakeSocket:
 class FeedTest(unittest.TestCase):
     def test_a_reconnect_makes_a_new_socket_with_everything_subscribed_and_listens_only_to_it(self):
         call = Instrument("20261229", 25400, "CE")
-        with mock.patch.object(nubra_feed.websocketdata, "NubraDataSocket", FakeSocket):
+        with (mock.patch.object(nubra_feed.websocketdata, "NubraDataSocket", FakeSocket),
+              mock.patch.object(nubra_feed, "close_socket", FakeSocket.close)):
             feed, got = NubraFeed(Nubra(None, None, None, None), Contracts({call: 11}, 65, 0.05)), []
             feed.start(got.append)
             feed.subscribe([call])
@@ -113,6 +122,104 @@ class FeedTest(unittest.TestCase):
         first.on_index(index)
         second.on_index(index)
         self.assertEqual(got, [Index(1_800_000_000.0, 25400.0)])
+
+
+class LocalServer:
+    """A websocket server on this machine that says nothing and counts who is connected."""
+
+    def __init__(self):
+        self.open, self.loop, self.ready = 0, asyncio.new_event_loop(), threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+        self.ready.wait(5)
+
+    async def _accept(self, request):
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        self.open += 1
+        try:
+            async for _ in ws:
+                pass
+        finally:
+            self.open -= 1
+        return ws
+
+    def _run(self):
+        asyncio.set_event_loop(self.loop)
+
+        async def serve():
+            app = web.Application()
+            app.router.add_get("/ws", self._accept)
+            self.runner = web.AppRunner(app)
+            await self.runner.setup()
+            site = web.TCPSite(self.runner, "127.0.0.1", 0)
+            await site.start()
+            self.url = f"ws://127.0.0.1:{site._server.sockets[0].getsockname()[1]}/ws"
+
+        self.loop.run_until_complete(serve())
+        self.ready.set()
+        self.loop.run_forever()
+
+    def stop(self):
+        asyncio.run_coroutine_threadsafe(self.runner.cleanup(), self.loop).result(10)
+        self.loop.call_soon_threadsafe(self.loop.stop)
+        self.thread.join(5)
+        self.loop.close()
+
+
+def until(condition, seconds=5.0):
+    deadline = time.monotonic() + seconds
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return condition()
+
+
+class CloseSocketTest(unittest.TestCase):
+    """The SDK's own sockets against a local server: closing one leaves no connection, thread, loop or warning."""
+
+    def client(self, url):
+        return NS(BEARER_TOKEN="t", WEBSOCKET_URL=url, WEBSOCKET_URL_BATCH=url, WEBSOCKET_URL_OMS=url, API_BASE_URL="",
+                  db_path="", totp_login=False, token_data=None, env_path_login=False)
+
+    def sockets(self, url, closed):
+        return (NubraDataSocket(client=self.client(url), on_close=closed.append),
+                OrderSocket(client=self.client(url), on_close=closed.append))
+
+    def assert_gone(self, socket):
+        self.assertTrue(until(lambda: not socket._thread.is_alive()), "its thread is still running")
+        dispatcher = getattr(socket, "_order_dispatch_thread", None)
+        self.assertTrue(dispatcher is None or until(lambda: not dispatcher.is_alive()), "its dispatcher still waits")
+        self.assertTrue(until(socket.loop.is_closed), "its loop is still open")
+
+    def test_a_connected_socket_is_gone_once_closed(self):
+        server = LocalServer()
+        self.addCleanup(server.stop)
+        with warnings.catch_warnings(record=True) as warned:
+            warnings.simplefilter("always")
+            closed = []
+            for socket in self.sockets(server.url, closed):
+                socket.connect()
+                self.assertTrue(until(lambda: socket.connected and server.open == 1))
+                started = time.monotonic()
+                close_socket(socket)
+                self.assertLess(time.monotonic() - started, 4.0)
+                self.assert_gone(socket)
+                self.assertTrue(until(lambda: server.open == 0), "the connection is still open")
+                del socket
+            gc.collect()
+        self.assertEqual(closed, ["WebSocket closed"] * 2)
+        self.assertEqual([str(w.message) for w in warned if "nclosed" in str(w.message)], [])
+
+    def test_a_socket_that_never_connected_is_gone_too(self):
+        for socket in self.sockets("ws://127.0.0.1:9/ws", []):
+            socket.connect()
+            time.sleep(0.2)
+            close_socket(socket)
+            self.assert_gone(socket)
+
+    def test_a_socket_never_started_closes(self):
+        for socket in self.sockets("ws://127.0.0.1:9/ws", []):
+            close_socket(socket)
 
 
 class FakeMarketData:

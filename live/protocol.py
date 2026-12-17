@@ -1,4 +1,4 @@
-"""The strategy protocol, version 1 (protocol/strategy.md): what the engine
+"""The strategy protocol, version 1 (docs/protocol/strategy.md): what the engine
 says to the strategy process and what it replies, as plain values, and the one
 codec for their JSON. The JSON is derived from the OCaml types: a record is an
 object and a variant is a list, its name then its payload (`["Tick", {...}]`,

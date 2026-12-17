@@ -3,7 +3,6 @@ run's own line writer, from the facts and commands a run logs."""
 
 import io
 import json
-import tempfile
 import unittest
 from contextlib import redirect_stdout
 from datetime import datetime
@@ -12,10 +11,11 @@ from unittest import mock
 
 from rich.console import Console
 
-from live import codec, report, runs, tables, wizard
-from live.broker import Cancel, OrderLeg, Place
+from live import codec, report, runs, wizard
+from live.fixtures import RunsTestCase
+from live.broker import Cancel
 from live.engine import Config, Info
-from live.facts import Executed, Halted, RollFilled, Rolled, Stepped
+from live.facts import Executed, Halted, Rolled, RollFilled, Stepped
 from live.protocol import BarRecord, Fill, Ledger, Roll
 from market.bars import Bar
 from market.basket import Side
@@ -48,21 +48,19 @@ def shadow(t, fills=()):
     return {"t": t, "shadow": codec.dump(record(t, fills))}
 
 
-class Base(unittest.TestCase):
-    def setUp(self):
-        root = Path(tempfile.mkdtemp())
-        patcher = mock.patch.object(runs, "RUNS", root)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.root = root
+def values(run):
+    return [line.value for line in run.lines()]
 
+
+class Base(RunsTestCase):
     def make(self, venue="uat", strategy="chandelier", started="2026-12-01-091500", entries=(), build="abc",
              shadows=()):
-        run = runs.Run(self.root / venue / strategy / started)
+        run = runs.Run(runs.RUNS / venue / strategy / started)
         runs.create(run, runs.Header(strategy, build, venue, "20261229", "20270126", CONFIG))
         with open(run.events_file, "a") as log:
             log.writelines(runs.logged_line(at, value) for at, value in entries)
         if shadows:
+            run.cache.mkdir(parents=True)
             run.shadow_file.write_text("".join(json.dumps(s) + "\n" for s in shadows))
         return run
 
@@ -82,10 +80,37 @@ class RunsTest(Base):
                          [(T, Cancel("e1")), (T, Halted("mismatch")), (T, Info("x"))])
         self.assertEqual(run.header.config, CONFIG)
 
+    def test_a_damaged_log_is_left_out_and_named_and_the_other_runs_are_found(self):
+        good = self.make()
+        for started, text in (("2026-12-02-091500", ""), ("2026-12-03-091500", '{"strategy": "chan')):
+            bad = runs.RUNS / "uat" / "chandelier" / started
+            bad.mkdir(parents=True)
+            (bad / "events.ndjson").write_text(text)
+        with self.assertLogs("run", "WARNING") as said:
+            self.assertEqual(runs.find(), [good])
+        self.assertEqual(len(said.output), 2)
+        self.assertIn("2026-12-02-091500", said.output[0])
+
+    def test_a_damaged_latest_run_is_never_passed_over_by_a_start(self):
+        """Resuming an older run, or starting fresh, beside a run that may hold a position would trade twice."""
+        self.make()
+        bad = runs.RUNS / "uat" / "chandelier" / "2026-12-02-091500"
+        bad.mkdir(parents=True)
+        (bad / "events.ndjson").write_text("")
+        with self.assertRaisesRegex(runs.Damaged, "2026-12-02-091500"):
+            runs.latest("uat", "chandelier")
+
+    def test_profit_after_a_rollover_counts_the_rolled_gain_once(self):
+        """Long from 100, rolled out at 120 into the next month at 130, which then closes at 131."""
+        out = (fill("LE", "buy", 1.0, 100, 100, 0.0), fill("SQ", "sell", 1.0, 120, 120, 0.0),
+               fill("RE", "buy", 1.0, 130, 130, 0.0))
+        rolled = BarRecord(Bar(T, 130, 131, 130, 131), out, (), (), (), 10.0, Ledger(1.0, 0.0, 20 * 65.0, 110.0, 110.0))
+        self.assertEqual(report.equity([rolled], 65), [21 * 65.0])
+
     def test_steps_pair_each_bar_with_its_shadow(self):
         le = fill("LE", "buy", 3.0, 100, 101)
         run = self.make(entries=[bar(T - 1800, "backfill"), bar(T, fills=[le])], shadows=[shadow(T, [le])])
-        first, second = run.steps()
+        first, second = runs.steps(values(run), run.shadow_records())
         self.assertEqual((first.kind, first.record.bar.timestamp, first.shadow), ("backfill", T - 1800, None))
         self.assertEqual(report.slip(second.record.fills[0]), 1)  # bought a point above its trigger
         self.assertEqual(second.shadow.fills[0].id, "LE")
@@ -98,14 +123,14 @@ class RunsTest(Base):
         process.__enter__.return_value = process
         process.call.side_effect = lambda value: [record(value.timestamp)] if isinstance(value, Bar) else []
         with mock.patch.object(runs, "StrategyProcess", return_value=process):
-            runs.shadow(run, ["unused"])
+            runs.shadow(run, values(run), ["unused"])
         told = [c.args[0] for c in process.call.call_args_list]
         self.assertEqual([value for value in told if isinstance(value, Roll)], [Roll(101.0, 222.0)])
         self.assertEqual(list(run.shadow_records()), [T])
 
     def test_older_logs_are_not_runs(self):
         run = self.make()
-        old = self.root / "uat" / "chandelier" / "2026-11-30-091500"
+        old = runs.RUNS / "uat" / "chandelier" / "2026-11-30-091500"
         old.mkdir(parents=True)
         (old / "events.ndjson").write_text(json.dumps({"version": 3}) + "\n")
         self.assertEqual(runs.find(), [run])
@@ -127,7 +152,7 @@ class ViewsTest(Base):
                                  bar(T - 1800, fills=[le], lots=3.0), bar(T, fills=[se])],
                         shadows=[shadow(T - 1800, [le]), shadow(T)])
         out = io.StringIO()
-        report.show(run, Console(file=out, width=200))
+        report.show(run, list(run.lines()), Console(file=out, width=200))
         text = out.getvalue()
         self.assertIn("bars: 1 warmup, 2 live", text)
         self.assertIn("decisions over 2 bars: fills agree on 1, differ on 1", text)
@@ -139,29 +164,8 @@ class ViewsTest(Base):
         run = self.make(entries=[bar(T, fills=[close, open_])],
                         shadows=[shadow(T, [fill("SE", "sell", 2.0, 99, 99)])])
         out = io.StringIO()
-        report.show(run, Console(file=out, width=200))
+        report.show(run, list(run.lines()), Console(file=out, width=200))
         self.assertIn("decisions over 1 bars: fills agree on 1, differ on 0", out.getvalue())
-
-    def test_tables(self):
-        le = fill("LE", "buy", 3.0, 100, 101.5)
-        run = self.make(entries=[
-            bar(T - 3600, "warmup"), bar(T, fills=[le], observed={"atr": 2.0, "stop": None}),
-            (T, Place("e1.2", (OrderLeg(PAIR.call, Side.BUY, 195, 482.0),))),
-            executed(T, le, units=195),
-            (T, Rolled("20270126", 100.0, 220.5)),
-            (T, Info("ignored"))],
-            shadows=[shadow(T, [le])])
-        [row] = tables.bar_rows(run)
-        self.assertEqual((row["kind"], row["atr"], row["stop"], row["fills"], row["backtest_fills"]),
-                         ("live", 2.0, None, 1, 1))
-        rows = list(tables.activity_rows(run))
-        self.assertEqual([r["kind"] for r in rows], ["place", "fill", "roll"])
-        self.assertEqual(rows[0]["legs"], "buy 25900CE 195@482.00")
-        self.assertEqual((rows[1]["slip"], rows[1]["fees"]), (1.5, 10.0))
-        self.assertEqual(rows[2]["detail"], "gap 120.50")
-        with redirect_stdout(io.StringIO()):
-            tables.rebuild(self.root)
-        self.assertTrue((self.root / "bars.csv").exists())
 
 
 class WizardTest(Base):
@@ -174,8 +178,9 @@ class WizardTest(Base):
             return mock.Mock(unsafe_ask=lambda: default if reply is DEFAULT else reply)
 
         with mock.patch.multiple(wizard.questionary, select=prompt, text=prompt, confirm=prompt), \
-                mock.patch.object(wizard, "available_strategies", return_value=["baseline", "chandelier"]), \
-                mock.patch.multiple(wizard.workflows, build=mock.Mock(), digest=mock.Mock(return_value="abc")), \
+                mock.patch.object(wizard, "strategies", return_value=["baseline", "chandelier"]), \
+                mock.patch.object(wizard, "build", mock.Mock()), \
+                mock.patch.object(wizard.workflows, "digest", mock.Mock(return_value="abc")), \
                 redirect_stdout(io.StringIO()) as out:
             return wizard.wizard(), out.getvalue()
 

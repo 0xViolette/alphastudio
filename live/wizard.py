@@ -7,8 +7,8 @@ from datetime import datetime
 
 import questionary
 
-from analytics.backtest import available_strategies
 from live import runs, workflows
+from workspace import build, strategies
 
 ACTIONS = ("paper", "report", "reset")
 DEFAULT_CAPITAL = 3_000_000
@@ -38,7 +38,7 @@ def ask_capital() -> list[str]:
 def ask_paper(strategy: str) -> list[str]:
     """Resume the strategy's latest run, or start a new one. A run whose last bar is
     from an earlier day defaults to a fresh start: UAT clears positions overnight."""
-    run = workflows.resumable(strategy, workflows.build(strategy))
+    run = workflows.resumable(strategy, build(strategy))
     if run is None:
         return ask_capital()
     status = run.status()
@@ -66,9 +66,9 @@ def wizard() -> list[str] | None:
         case "report":
             argv = ["report", pick_run("Run")]
         case _:
-            strategies = available_strategies()
+            names = strategies()
             last = runs.latest()
-            strategy = choose("Strategy", strategies, last.strategy if last and last.strategy in strategies else None)
+            strategy = choose("Strategy", names, last.strategy if last and last.strategy in names else None)
             argv = [action, "--strategy", strategy]
             if action == "paper":
                 argv += ask_paper(strategy)

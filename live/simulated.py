@@ -155,5 +155,8 @@ class Simulated:
         (positions,) = self._apply(self.venue.command(RequestPositions()))
         return positions
 
+    def reconnect(self) -> None:
+        pass  # never disconnected
+
     def close(self) -> None:
         pass

@@ -11,11 +11,20 @@ side and positive price its own. Contracts are resolved in the venue's own
 instrument master.
 Orders carry the strategy's tag. On every (re)connect of the order-update
 socket the orders still open are fetched again, so no fill is lost while
-it was down. No order outlives the run unseen: starting and closing both
+it was down. The SDK gives up reconnecting it after 30 tries (about 4½
+minutes), so a reconnect makes a new socket, on a thread of its own, in
+place of the last, and only the latest socket's connection is reported.
+No order outlives the run unseen: starting and closing both
 cancel the strategy's open orders (at the start, those an earlier process
 left, stopped or crashed mid-execution) and wait until Nubra lists none,
 before the account is checked or the run ends. One run at a time uses an
 account (`runs.lock`), so every order with the tag is this run's.
+
+Nubra closes an HTTPS connection left idle, and an order sent after a quiet
+spell paid for a new one: 0.35–1 s to place an exit against 0.13 s for an
+entry, whose margin check had just used the connection. So while the run is
+up, the order connection is used every [WARM] seconds, and never at the same
+time as a place.
 
 UAT accounts hold no funds, so on UAT a margin check passes whenever Nubra
 prices the margin (`totalFundsRequired`, in paise).
@@ -23,7 +32,7 @@ prices the margin (`totalFundsRequired`, in paise).
 
 from __future__ import annotations
 
-import sys
+import logging
 import threading
 import time
 from collections.abc import Callable
@@ -34,16 +43,16 @@ from nubra_python_sdk.ticker import orderupdate
 
 from live.broker import CheckMargin, Holding, LegFill, OrderLeg, OrderUpdate, Place, Positions, VenueStatus
 from live.nubra.contracts import Contracts
-from live.nubra.sdk import PAISE, Nubra
+from live.nubra.sdk import PAISE, Nubra, close_socket
 from market.instrument import Instrument
 
 FINISHED_STATUSES = ("EXECUTED", "CANCELLED", "REJECTED", "EXPIRED")
 STATUS_PREFIX = "INTENT_ORDER_STATUS_"
 LEFTOVER_CHECKS = 10  # looks at the strategy's open orders at the start and the end, half a second apart
+WARM = 10.0  # seconds between requests that keep the order connection open
 
 
-def log(*args) -> None:
-    print("venue:", *args, file=sys.stderr, flush=True)
+log = logging.getLogger("venue").info
 
 
 def camel_case(name: str) -> str:
@@ -152,6 +161,9 @@ class NubraVenue:
         self.tag, self.check_funds = tag, check_funds
         self.ref_of, self.instrument_of, self.tick = contracts.ref_of, contracts.instrument_of, contracts.tick
         self.socket = None
+        self.reconnecting = threading.Lock()  # held while a reconnect runs
+        self.sending = threading.Lock()  # held while a place or a warming uses the order connection
+        self.stopped = threading.Event()
 
         # An order has the engine's id and Nubra's. The order-update socket runs
         # on its own thread, so these are guarded by one lock.
@@ -164,22 +176,67 @@ class NubraVenue:
     def start(self, emit: Callable[[OrderUpdate | VenueStatus], None]) -> None:
         self.cancel_leftovers()
         self.emit = emit
-        self.socket = orderupdate.OrderUpdate(
+        self._open()
+        threading.Thread(target=self.keep_warm, daemon=True).start()
+
+    def keep_warm(self) -> None:
+        while not self.stopped.wait(WARM):
+            self.warm()
+
+    def warm(self) -> None:
+        """One cheap request on the order connection; none while a place has it."""
+        if not self.sending.acquire(blocking=False):
+            return
+        try:
+            self.open_orders()
+        except Exception as error:
+            log(f"warming the order connection failed: {error!r}")
+        finally:
+            self.sending.release()
+
+    def _open(self) -> None:
+        """A new order-update socket in place of the last. The SDK connects it on a thread of its own, and
+        closing the last calls its on_close, which is no longer heard."""
+        def heard(callback: Callable[[str], None]) -> Callable[[str], None]:
+            return lambda message: callback(message) if socket is self.socket else None
+
+        socket = orderupdate.OrderUpdate(
             client=self.client,
             on_order_update=self.on_update,
             on_trade_update=self.on_update,
-            on_error=lambda error: log("order updates error:", error),
-            on_connect=self.on_connect,
-            on_close=self.on_close,
+            on_error=lambda error: log(f"order updates error: {error}"),
+            on_connect=heard(self.on_connect),
+            on_close=heard(self.on_close),
         )
-        self.socket.connect()
+        with self.lock:
+            old, self.socket = self.socket, socket
+        if old is not None:
+            close_socket(old)
+        socket.connect()
+
+    def reconnect(self) -> None:
+        """A new order-update socket, made on a thread of its own; nothing while one is being made."""
+        if not self.reconnecting.acquire(blocking=False):
+            return
+
+        def reopen() -> None:
+            try:
+                log("order updates: reconnecting")
+                self._open()
+            except Exception as error:
+                log(f"reconnecting order updates failed: {error!r}")
+            finally:
+                self.reconnecting.release()
+
+        threading.Thread(target=reopen, daemon=True).start()
 
     def close(self) -> None:
+        self.stopped.set()
         try:
             self.cancel_leftovers()
         finally:
             if self.socket is not None:
-                self.socket.close()
+                close_socket(self.socket)
 
     def open_orders(self) -> list[int]:
         """The Nubra ids of the strategy's orders still open, this process's or not."""
@@ -195,11 +252,11 @@ class NubraVenue:
         for _ in range(LEFTOVER_CHECKS):
             if not (leftovers := self.open_orders()):
                 return
-            log("cancel open orders", leftovers)
+            log(f"cancel open orders {leftovers}")
             try:
                 self.trader.cancel_orders_sentinel([{"orderId": broker_id} for broker_id in leftovers])
             except BadRequestError as error:
-                log("cancel refused:", error)
+                log(f"cancel refused: {error}")
             time.sleep(wait)
         raise RuntimeError(f"the strategy's orders are still open at Nubra after cancelling: {leftovers}")
 
@@ -211,10 +268,10 @@ class NubraVenue:
         try:
             self.refresh_open_orders()
         except Exception as error:
-            log("refreshing open orders failed:", repr(error))
+            log(f"refreshing open orders failed: {error!r}")
 
     def on_close(self, reason) -> None:
-        log("order updates closed:", reason)
+        log(f"order updates closed: {reason}")
         self.emit(VenueStatus(connected=False))
 
     def on_update(self, message) -> None:
@@ -227,10 +284,10 @@ class NubraVenue:
                 self.early_updates[order.intent_order_id] = order
                 return
         if order.rejection_msg:
-            log("rejected", engine_id, order.rejection_msg)
+            log(f"rejected {engine_id} {order.rejection_msg}")
         update = order_update(engine_id, order, self.instrument_of)
         if update.closed and None not in (update.received_at, update.sent_at, update.filled_at):
-            log(engine_id, update.status, f"sent to the exchange {update.sent_at - update.received_at:.3f}s after "
+            log(f"{engine_id} {update.status} sent to the exchange {update.sent_at - update.received_at:.3f}s after "
                 f"Nubra took it, filled {update.filled_at - update.sent_at:.3f}s later")
         self.emit_update(update)
 
@@ -273,10 +330,11 @@ class NubraVenue:
             payload = plain_order(command.legs[0], self.ref_of, self.tick, self.tag)
         else:
             payload = strategy_order(command.legs, self.ref_of, self.tick, self.tag)
-        log("place", command.id, payload)
-        sent = time.time()
-        response = self.trader.create_order(payload)
-        log("placed", command.id, f"in {time.time() - sent:.3f}s")
+        log(f"place {command.id} {payload}")
+        with self.sending:
+            sent = time.time()
+            response = self.trader.create_order(payload)
+            log(f"placed {command.id} in {time.time() - sent:.3f}s")
         orders = getattr(response, "orders", None)
         if not orders:
             raise RuntimeError(f"create_order returned {response!r}")
@@ -292,7 +350,7 @@ class NubraVenue:
             broker_id = self.broker_id_of.get(engine_id)
             closed = engine_id in self.closed_orders
         if broker_id is not None and not closed:
-            log("cancel", engine_id, broker_id)
+            log(f"cancel {engine_id} {broker_id}")
             self.trader.cancel_orders_sentinel([{"orderId": broker_id}])
 
     def margin_ok(self, command: CheckMargin) -> bool:
@@ -300,7 +358,7 @@ class NubraVenue:
         required = self.trader.get_margin({"requestType": "NEW", "orders": [order]}).totalFundsRequired
         available = self.portfolio.funds().portFundsAndMargin.netMarginAvailable if self.check_funds else None
         ok = required is not None and (not self.check_funds or (available is not None and required <= available))
-        log("margin", command.id, "required", required, "available", available, "ok", ok)
+        log(f"margin {command.id} required {required} available {available} ok {ok}")
         return ok
 
     def positions(self) -> Positions:

@@ -6,7 +6,7 @@ events, and every effect the engine had performed, in order. The streams:
 - both strategies, with and without venue latency;
 - orders that run out of reprices;
 - a reversal;
-- two rollovers;
+- two rollovers, one with a position and one flat (moved to days of their own on 24 Dec 2026, ADR 0022);
 - stale quotes and a venue outage;
 - a warmup from history.
 

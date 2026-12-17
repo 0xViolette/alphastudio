@@ -9,7 +9,7 @@ the latest socket's data is emitted."""
 
 from __future__ import annotations
 
-import sys
+import logging
 import threading
 from collections.abc import Callable, Sequence
 
@@ -18,13 +18,11 @@ from nubra_python_sdk.ticker import websocketdata
 from live.broker import Index, Market, Quote
 from live.nubra.contracts import Contracts
 from live.nubra.history import MinuteHistory
-from live.nubra.sdk import PAISE, Nubra, seconds
+from live.nubra.sdk import PAISE, Nubra, close_socket, seconds
 from market.history import HistoryReply, HistoryRequest
 from market.instrument import Instrument
 
-
-def log(*args) -> None:
-    print("feed:", *args, file=sys.stderr, flush=True)
+log = logging.getLogger("feed").info
 
 
 def best_price(levels) -> float | None:
@@ -62,13 +60,13 @@ class NubraFeed:
             client=self.nubra.client,
             on_index_data=lambda message: self._on_index(socket, message),
             on_orderbook_data=lambda message: self._on_book(socket, message),
-            on_error=lambda error: log("error:", error),
-            on_close=lambda reason: log("closed:", reason),
+            on_error=lambda error: log(f"error: {error}"),
+            on_close=lambda reason: log(f"closed: {reason}"),
         )
         with self.lock:
             old, self.socket = self.socket, socket
         if old is not None:
-            old.close()
+            close_socket(old)
         socket.connect()
         socket.subscribe(["NIFTY"], data_type="index", exchange="NSE")  # waits until connected
         with self.lock:
@@ -105,7 +103,7 @@ class NubraFeed:
                 socket = self.socket  # the SDK gives up subscribing without a word: the next reconnect retries
                 log("reconnected" if socket is not None and socket.connected else "still not connected")
             except Exception as error:
-                log("reconnecting failed:", repr(error))
+                log(f"reconnecting failed: {error!r}")
             finally:
                 self.reconnecting.release()
 
@@ -118,4 +116,4 @@ class NubraFeed:
         with self.lock:
             socket, self.socket = self.socket, None
         if socket is not None:
-            socket.close()
+            close_socket(socket)

@@ -1,7 +1,7 @@
 """The engine: the functional core of a live run.
 
 `step(state, event)` is a generator. It yields each input for the strategy
-process (protocol/strategy.md), is sent that input's reply, and returns the
+process (docs/protocol/strategy.md), is sent that input's reply, and returns the
 next state and the effects for the shell, in order. It does no I/O and reads
 no clock, so a run is a deterministic function of its events and the
 strategy's replies. `run` drives one step, given a function that calls the
@@ -25,32 +25,39 @@ catch-up that fails refuses to start. Entries need fresh quotes, a fresh index
 (it picks the strike they open), a connected venue, the venue's positions
 agreeing with the book, and no halt; a halted engine, or one whose index is
 stale, still offers ticks for exits while quotes are fresh and positions agree.
-A rollover needs the same in both months. Positions that disagree (right after
+A rollover needs the same in both months. On its day no position opens in the
+month that expires: the series moves as soon as the run is flat, [SETTLED_AFTER]
+the open at the earliest, and a position held until its time is rolled. Positions that disagree (right after
 a fill they may lag it) pause trading, and halt it once they have disagreed
 for [MISMATCH_GRACE]. Market data stale in session asks the feed to reconnect
-every [RECONNECT_AFTER]. Nothing is offered or sent after the close: an
-execution still running then ends with what filled, and the strategy's stop,
-back with the next bar, fires at the open if it is still crossed."""
+when the operator hears of it and then every [RECONNECT_EVERY]; order updates
+down in session ask the venue every [RECONNECT_EVERY]. Nothing is offered or sent
+after the close: an execution still running then ends with what filled, and
+the strategy's stop, back with the next bar, fires at the open if it is still
+crossed."""
 
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Generator, Iterable, Sequence
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum, auto
 
 from live import oms, protocol
 from live.broker import (Cancel, CheckMargin, FetchHistory, Holding, Index, Margin, OrderUpdate, Place, PlaceFailed,
-                         Positions, Quote, Reconnect, RequestOrder, RequestPositions, Subscribe, VenueStatus)
-from live.facts import Executed, Fact, Halted, OrderClosed, Reset, RollFilled, Rolled, Stepped, Triggered
+                         Positions, Quote, Reconnect, ReconnectVenue, RequestOrder, RequestPositions, Subscribe,
+                         VenueStatus)
+from live.facts import (Executed, Fact, Halted, OrderClosed, Reset, RollFilled, Rolled, RollPlanned, SessionChanged,
+                        Stepped, Triggered)
 from live.oms import Policy
 from live.protocol import ProtocolError
 from market import fees, history
 from market.bars import Bar, BarRules, Bars, Tick
 from market.basket import Basket, BasketFill, Side
 from market.book import Book
-from market.calendar import Roll, Rolls, closes_at, in_session, last_bar_end, previous_monthly
-from market.history import CatchUp, HistoryReply
+from market.calendar import (Roll, Rolls, cash_closed, cash_closes_at, closes_at, day_of, in_session, last_bar_end,
+                             open_for, previous_monthly, session_last_bar_end)
+from market.history import CatchUp, HistoryReply, LastRoll
 from market.instrument import Instrument, Pair
 from market.synthetic import SyntheticFuture
 
@@ -58,7 +65,8 @@ SQUAREOFF = "ROLLOVER_SQUAREOFF"
 REENTRY = "ROLLOVER_REENTRY"
 RECHECK_EVERY = 5.0  # seconds between position requests while unanswered at the start or disagreeing
 MISMATCH_GRACE = 10.0  # seconds the venue's positions may disagree with the book before the run halts
-RECONNECT_AFTER = 30.0  # seconds of stale market data in session before the feed is asked to reconnect, and again
+SETTLED_AFTER = 300.0  # seconds after the open: before, the months' quotes are too wide to take the gap between them
+RECONNECT_EVERY = 30.0  # seconds between asks to reconnect, while market data stays stale or order updates down
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,7 +119,8 @@ class Refuse:
     reason: str
 
 
-type Command = Place | Cancel | CheckMargin | RequestOrder | RequestPositions | Subscribe | FetchHistory | Reconnect
+type Command = (Place | Cancel | CheckMargin | RequestOrder | RequestPositions | Subscribe | FetchHistory | Reconnect
+                | ReconnectVenue)
 type Effect = Command | Record | Alert | Info | Refuse
 
 
@@ -168,10 +177,11 @@ class Executing:
 
 @dataclass(frozen=True, slots=True)
 class Stale:
-    """Market data stale in session: since when, whether the operator has heard, and the last reconnect."""
+    """Market data stale, or the venue's order updates down: since when, whether the operator has heard, and the
+    last reconnect."""
     since: float
     alerted: bool = False
-    reconnected: float | None = None  # when the feed was last asked to reconnect
+    reconnected: float | None = None  # when it was last asked to reconnect
 
 
 class Gate(Enum):
@@ -190,6 +200,7 @@ class State:
     front: str  # the monthly expiry the series follows
     rolls: tuple[Roll, ...]
     bars: Bars[Pair]
+    last_roll: LastRoll | None = None  # the last rollover in the log
     phase: Phase = Trading()
     execution: Idle | Executing = Idle()
     book: Book = Book()
@@ -197,7 +208,7 @@ class State:
     units: int = 0  # the engine's own book of the position, signed: the ledger's lots × lot size
     halted: str | None = None  # why, while halted
     disagreeing_since: float | None = None  # when the venue's positions began to disagree with the book
-    venue_connected: bool = True
+    venue_down: Stale | None = None  # the order updates, since they went down
     stale: Stale | None = None
     positions_asked_at: float = -math.inf  # at the start, or while they disagree
     seq: int = 0  # baskets started, for order ids
@@ -219,14 +230,32 @@ def start(s: State, *, fresh: bool) -> State:
     return replace(s, phase=Starting(fresh))
 
 
+def plan_roll(s: State, planned: RollPlanned) -> State:
+    """The rollover to [planned]'s expiry, when the operator says it is."""
+    return replace(s, rolls=tuple(replace(roll, at=planned.time, confirmed=True) if roll.expiry == planned.expiry
+                                  else roll for roll in s.rolls))
+
+
+def change_session(s: State, changed: SessionChanged) -> State:
+    """The market's hours, from now on. A last bar that ended at the old close stands for that day's last bar:
+    backfilling the minutes after it would make a short bar of them, which the strategy never sees (ADR 0021)."""
+    old, ends = s.config.bars.session, s.bars.ends
+    if ends > -math.inf and ends == closes_at(old, ends - 1):
+        ends = closes_at(changed.session, ends - 1)
+    rules = replace(s.config.bars, session=changed.session)
+    return replace(s, config=replace(s.config, bars=rules), bars=replace(s.bars, rules=rules, ends=ends))
+
+
 def hello(config: Config) -> protocol.Hello:
     """The strategy process's first input."""
     return protocol.Hello(config.lot_size, config.capital)
 
 
-def restore(config: Config, front: str, rolls: Iterable[Roll], logged: Iterable[Fact | Command]) -> State:
+def restore(config: Config, front: str, rolls: Iterable[Roll], logged: Iterable[Fact | Command],
+            roll_times: Mapping[str, float] = {}) -> State:
     """An engine rebuilt from its event log, ready to start: from its facts, and from its orders and margin
-    checks the order ids it gave out, so the next ones are new. A rollover counts once its fills are
+    checks the order ids it gave out, so the next ones are new. [roll_times] says when the series moved to each
+    expiry (else when it was due to). A rollover counts once its fills are
     logged: one the run stopped in the middle of is left out, like an intent's execution, so it is due
     again, and reconciliation finds what the venue holds."""
     s, rolled = create(config, front, rolls), None
@@ -236,9 +265,16 @@ def restore(config: Config, front: str, rolls: Iterable[Roll], logged: Iterable[
                 s = replace(s, bars=s.bars.stepped(record.bar))
             case Executed(held=held, units=units):
                 s = replace(s, held=held, units=units)
+            case RollPlanned():
+                s = plan_roll(s, entry)
+            case SessionChanged():
+                s = change_session(s, entry)
             case Rolled():
                 rolled = entry
             case RollFilled(held=held, units=units) if rolled is not None:
+                due = next((roll.at for roll in s.rolls if roll.expiry == rolled.expiry), None)
+                at = roll_times.get(rolled.expiry, due)
+                s = replace(s, last_roll=None if at is None else LastRoll(s.front, at, rolled.gap))
                 rolls_left = tuple(roll for roll in s.rolls if roll.expiry != rolled.expiry)
                 s = replace(s, front=rolled.expiry, rolls=rolls_left, held=held, units=units)
                 rolled = None
@@ -298,6 +334,8 @@ def step(s: State, event: Event) -> Step:
                 return (yield from _series_tick(s, time, contract))
             return s, []
         case Index(time, price):
+            if cash_closed(s.config.bars.session, time) and s.book.index is not None:
+                return s, []  # frozen but for a late print of the official close: the strike holds
             before = _contract(s)
             s, effects = _subscribe_wanted(replace(s, book=s.book.with_index(time, price)))
             contract = _contract(s)
@@ -349,18 +387,26 @@ def _quotes_fresh(s: State) -> bool:
 
 
 def _index_fresh(s: State) -> bool:
-    """Whether the index is fresh. It picks the strike an entry opens; an exit needs only quotes."""
-    return s.now - s.book.index_time <= s.config.stale_after
+    """Whether the index is fresh. It picks the strike an entry opens; an exit needs only quotes. After the
+    cash close it no longer moves, so what counts is that it was fresh then (ADR 0021)."""
+    stops = cash_closes_at(s.config.bars.session, s.now)
+    return min(s.now, stops) - s.book.index_time <= s.config.stale_after and s.book.index_time < stops
+
+
+def _on_roll_day(s: State) -> bool:
+    """Whether the next rollover's day has come and the series hasn't moved yet."""
+    return bool(s.rolls) and day_of(s.now) >= day_of(s.rolls[0].at)
 
 
 def _gate(s: State) -> Gate:
     """Closed unless trading in session, with the venue connected, fresh quotes and the venue's positions
-    agreeing with the book; exits only while halted or the index is stale."""
-    trading = (isinstance(s.phase, Trading) and in_session(s.config.bars.session, s.now) and s.venue_connected
+    agreeing with the book; exits only while halted, the index is stale, or it is the rollover's day and the
+    series hasn't moved: a position opened that day opens in the next month."""
+    trading = (isinstance(s.phase, Trading) and in_session(s.config.bars.session, s.now) and s.venue_down is None
                and _quotes_fresh(s) and s.disagreeing_since is None)
     if not trading:
         return Gate.CLOSED
-    if s.halted is not None or not _index_fresh(s):
+    if s.halted is not None or not _index_fresh(s) or _on_roll_day(s):
         return Gate.EXITS_ONLY
     return Gate.OPEN
 
@@ -383,15 +429,18 @@ def _series_tick(s: State, time: float, contract: Pair) -> Step:
 
 
 def _on_tick(s: State, tick: Tick[Pair]) -> Step:
+    if not isinstance(s.phase, Trading):
+        return replace(s, bars=s.bars.hold(tick)), []  # `bars.ends` still says where the backfill starts
     bars, offered = s.bars.on_tick(tick)
     s = replace(s, bars=bars)
     return (yield from _offer(s)) if offered else (s, [])
 
 
 def _offer(s: State) -> Step:
-    """The open bar's latest tick to the strategy, if nothing is executing and the gate allows."""
+    """The open bar's latest tick to the strategy, if nothing is executing, the gate allows, and no rollover
+    came after it."""
     tick, gate = s.bars.last, _gate(s)
-    if tick is None or not isinstance(s.execution, Idle) or gate is Gate.CLOSED:
+    if tick is None or tick.contract is None or not isinstance(s.execution, Idle) or gate is Gate.CLOSED:
         return s, []
     offered = protocol.Tick(tick.price, exits_only=gate is Gate.EXITS_ONLY)
     match (yield offered):
@@ -454,7 +503,10 @@ def _settle(s: State, ticket: Ticket, oms_step: oms.Step) -> Step:
     effects: list[Effect] = list(commands)
     s = replace(s, seq=execution.seq)
     match status:
-        case oms.Running():
+        case oms.Running(alert):
+            if alert is not None:  # an exit goes on where an entry would halt (ADR 0017)
+                order = ticket.orders[len(execution.done)].id
+                effects.append(Alert(f"exit not filled, still trying: {alert} on {order}"))
             return replace(s, execution=Executing(execution, ticket)), effects
         case oms.Done(fills):
             s, more = yield from _finish(replace(s, execution=Idle()), ticket, fills, None)
@@ -535,15 +587,20 @@ def _roll_quotes(s: State, roll: Roll) -> tuple[tuple[float, Pair], tuple[float,
         return "stale quotes"
     if not _index_fresh(s):
         return "stale index"
-    if not s.venue_connected:
+    if s.venue_down is not None:
         return "the venue is disconnected"
     return (old, new) if s.disagreeing_since is None else "positions disagree"
 
 
 def _roll_due(s: State, roll: Roll) -> bool:
-    """Due once it can execute, or when halted (to skip it), or at its deadline (to halt)."""
-    return (s.now >= roll.at and in_session(s.config.bars.session, s.now)
-            and (s.halted is not None or s.now >= roll.deadline or not isinstance(_roll_quotes(s, roll), str)))
+    """Due once it can execute, or when halted (to skip it), or at its deadline (to halt). A flat run doesn't
+    wait for its time, only for its day's open to settle."""
+    if not in_session(s.config.bars.session, s.now):
+        return False
+    if s.now < roll.at:
+        early = _on_roll_day(s) and open_for(s.config.bars.session, s.now) >= SETTLED_AFTER
+        return early and s.units == 0 and s.halted is None and not isinstance(_roll_quotes(s, roll), str)
+    return s.halted is not None or s.now >= roll.deadline or not isinstance(_roll_quotes(s, roll), str)
 
 
 def _start_roll(s: State, roll: Roll) -> Step:
@@ -607,8 +664,10 @@ def _on_clock(s: State) -> Step:
 
 def _keep_watch(s: State) -> Step:
     """The execution's timeouts, the market data's staleness, the positions' recheck, and what is due."""
-    s, effects = yield from _with_execution(s, lambda e: oms.on_clock(e, s.now))
+    s, effects = yield from _with_execution(s, lambda e: oms.on_clock(e, s.book, s.now))
     s, more = _watch_staleness(s)
+    effects += more
+    s, more = _watch_venue(s)
     effects += more
     s, more = _recheck_positions(s)
     effects += more
@@ -618,10 +677,11 @@ def _keep_watch(s: State) -> Step:
 
 def _watch_staleness(s: State) -> tuple[State, list[Effect]]:
     """Trading stops as soon as quotes are stale, and entries as soon as the index is; the operator hears of
-    it only once it has stayed so for [stale_after], in session. Stale for [RECONNECT_AFTER], the feed is
-    asked to reconnect, and again as often while it stays so: a market-data connection can die without the
-    broker's SDK noticing, or stop retrying."""
+    it only once it has stayed so for [stale_after], in session. Then the feed is asked to reconnect, and
+    every [RECONNECT_EVERY] while it stays so: a market-data connection can die without the broker's SDK
+    noticing (three times on 10 and 11 Dec, back within seconds of a reconnect), or stop retrying."""
     active = in_session(s.config.bars.session, s.now) and isinstance(s.phase, Trading)
+    frozen = cash_closed(s.config.bars.session, s.now) and _quotes_fresh(s)  # no reconnect moves the index then
     match active, _stale_data(s), s.stale:
         case False, _, _:
             return replace(s, stale=None), []
@@ -630,11 +690,23 @@ def _watch_staleness(s: State) -> tuple[State, list[Effect]]:
         case True, str(), None:
             return replace(s, stale=Stale(s.now)), []
         case True, str() as stale, Stale(since, False) as was if s.now - since >= s.config.stale_after:
-            return replace(s, stale=replace(was, alerted=True)), [Alert(stale)]
-        case True, str(), Stale(since, _, last) as was if s.now - (last or since) >= RECONNECT_AFTER:
+            return (replace(s, stale=replace(was, alerted=True, reconnected=s.now)),
+                    [Alert(stale), *([] if frozen else [Reconnect()])])
+        case True, str(), Stale(since, True, float(last)) as was if s.now - last >= RECONNECT_EVERY and not frozen:
             return (replace(s, stale=replace(was, reconnected=s.now)),
                     [Reconnect(), Alert(f"reconnecting market data: stale for {s.now - since:.0f} s")])
     return s, []
+
+
+def _watch_venue(s: State) -> tuple[State, list[Effect]]:
+    """While the venue's order updates are down in session, ask it every [RECONNECT_EVERY] to connect them
+    again: the SDK retries for about 4½ minutes and then never again (11 Dec, with Wi-Fi down for nearly 7)."""
+    down = s.venue_down
+    active = in_session(s.config.bars.session, s.now) and isinstance(s.phase, Trading)
+    if down is None or not active or s.now - (down.reconnected or down.since) < RECONNECT_EVERY:
+        return s, []
+    return (replace(s, venue_down=replace(down, reconnected=s.now)),
+            [ReconnectVenue(), Alert(f"reconnecting order updates: down for {s.now - down.since:.0f} s")])
 
 
 def _stale_data(s: State) -> str | None:
@@ -685,11 +757,11 @@ def _on_positions(s: State, holdings: Sequence[Holding]) -> tuple[State, list[Ef
 
 
 def _on_venue_status(s: State, connected: bool) -> tuple[State, list[Effect]]:
-    if connected == s.venue_connected:
+    if connected == (s.venue_down is None):
         return s, []
     if not connected:
-        return replace(s, venue_connected=False), [Alert("paused: venue disconnected")]
-    return replace(s, venue_connected=True), [Alert("resumed: venue connected"), RequestPositions()]
+        return replace(s, venue_down=Stale(s.now)), [Alert("paused: venue disconnected")]
+    return replace(s, venue_down=None), [Alert("resumed: venue connected"), RequestPositions()]
 
 
 # Catching up ------------------------------------------------------------------
@@ -697,18 +769,29 @@ def _on_venue_status(s: State, connected: bool) -> tuple[State, list[Effect]]:
 def _catch_up(s: State, last: float | None) -> tuple[State, list[Effect]]:
     config = s.config
     catch_up, request = config.model.catch_up(s.front, s.now, last, bars=config.bars, rolls=config.rolls,
-                                              sessions=config.warmup_sessions)
+                                              sessions=config.warmup_sessions, last_roll=s.last_roll)
     return replace(s, phase=CatchingUp(catch_up)), [FetchHistory(request)]
 
 
+def _trading(s: State) -> State:
+    """Caught up: the ticks that came meanwhile go into the bars, and the next one may trigger."""
+    since = s.phase.catch_up.until if isinstance(s.phase, CatchingUp) else s.bars.ends
+    return replace(s, phase=Trading(), bars=s.bars.release(since))
+
+
 def _backfill(s: State) -> tuple[State, list[Effect]]:
-    """The bars a resumed run missed and its open bar so far. A rollover in the gap refuses: the log is in
-    the old month's terms."""
+    """The bars a resumed run missed and its open bar so far, across a rollover the run made. One in the gap
+    that the log doesn't hold refuses: the log is in the old month's terms. A last bar cut at the cash close on
+    a day F&O traded past it (a run's bars before they took F&O's hours, 21 Dec 2026) stands for that day's
+    last: the minutes after it make no short bar."""
     config, since = s.config, s.bars.ends
+    if since > -math.inf and since == cash_closes_at(config.bars.session, since - 1):
+        since = closes_at(config.bars.session, since - 1)
+        s = replace(s, bars=replace(s.bars, ends=since))
     mid_bar = in_session(config.bars.session, s.now) and last_bar_end(60, s.now) > since
-    if last_bar_end(config.bars.seconds, s.now) <= since and not mid_bar:
-        return replace(s, phase=Trading()), []
-    if since < config.rolls.time(previous_monthly(s.front)) <= s.now:
+    if session_last_bar_end(config.bars.session, config.bars.seconds, s.now) <= since and not mid_bar:
+        return _trading(s), []
+    if s.last_roll is None and since < config.rolls.time(previous_monthly(s.front)) <= s.now:
         return s, [Refuse("a rollover fell while the run was stopped, so its missed bars can't be backfilled: "
                           "start fresh")]
     return _catch_up(s, since)
@@ -728,7 +811,7 @@ def _on_history(s: State, reply: HistoryReply) -> Step:
             for bar in bars:
                 s, more = yield from _step_bar(s, catch_up.kind, bar)
                 effects += more
-            s = replace(s, phase=Trading(), bars=s.bars if open_bar is None else s.bars.seeded(open_bar))
+            s = _trading(s if open_bar is None else replace(s, bars=s.bars.seeded(open_bar)))
             if not catch_up.backfill:
                 return s, effects + [Info(f"warmed up on {len(bars)} bars")]
             if bars:
