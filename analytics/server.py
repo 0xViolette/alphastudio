@@ -1,7 +1,9 @@
 """The analytics UI: a local HTTP server for the Solid app in ui/ and its JSON API.
 
 Backtests and Monte Carlo analyses run one at a time on a worker thread; their
-status lives in the store, which the UI polls.
+status lives in the store, which the UI polls. The live monitor's endpoints
+read PROD runs' logs (`live.monitor`) and never write them; today's ticks
+stream as server-sent events.
 """
 
 from __future__ import annotations
@@ -20,9 +22,10 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from live import monitor
+from workspace import ROOT, strategies
+
 from . import store
-from .backtest import ROOT, available_strategies
-from .cli import SCENARIOS, backtest, build_parser, cost_meta, montecarlo, prepare
 from .report import (
     build_report,
     chart_payload,
@@ -33,17 +36,15 @@ from .report import (
     trade_log_csv,
 )
 from .scenarios import FUTURES_SYMBOLS, OHLC_CHOICES
+from .settings import SCENARIOS, Backtest, MonteCarlo, backtest, cost_meta, montecarlo, prepare, read
 
 UI = ROOT / "ui"
 DIST = Path(__file__).parent / "ui_dist"
-# CLI options that write files instead of describing an analysis
-FILE_OPTIONS = {"command", "output", "write", "chart", "trade_log"}
-MONTECARLO_OPTIONS = {"paths", "block", "seed", "no_sensitivity"}
 # files a finished backtest offers for download, and their content types
 DOWNLOADS = {"report.html": "text/html; charset=utf-8", "trades.csv": "text/csv; charset=utf-8"}
 
 jobs: queue.Queue[tuple[str, str]] = queue.Queue()
-engine_busy = threading.Lock()  # one dune build or backtest at a time
+backtest_busy = threading.Lock()  # one dune build or backtest at a time
 
 
 def meta() -> dict:
@@ -51,26 +52,14 @@ def meta() -> dict:
         "scenarios": SCENARIOS,
         "symbols": FUTURES_SYMBOLS,
         "ohlc": OHLC_CHOICES,
-        "strategies": available_strategies(),
+        "strategies": strategies(),
         "costs": {
             "futures": {symbol: cost_meta("futures", symbol) for symbol in FUTURES_SYMBOLS},
             "spot": cost_meta("spot"),
             "synthetic": cost_meta("synthetic"),
-            "extra": cost_meta("extra"),
+            "spot-1m": cost_meta("spot-1m"),
         },
     }
-
-
-def arguments(command: str, config: dict):
-    """The CLI arguments a saved config stands for."""
-    args = build_parser().parse_args([command])
-    for key, value in config.items():
-        if key in FILE_OPTIONS or not hasattr(args, key):
-            raise ValueError(f"unknown setting {key!r}")
-        if key.endswith("_date") and value:
-            value = date.fromisoformat(value)
-        setattr(args, key, value)
-    return args
 
 
 def with_defaults(config: dict, scenario) -> dict:
@@ -84,21 +73,14 @@ def with_defaults(config: dict, scenario) -> dict:
 
 
 def submit(config: dict) -> dict:
-    args = arguments("report", config)
-    if args.kind not in SCENARIOS:
-        raise ValueError("choose a scenario")
-    if args.strategy not in available_strategies():
-        raise ValueError("choose a strategy")
-    scenario, _ = prepare(args)  # validates the scenario and costs before queueing
+    scenario, _ = prepare(read(Backtest, config))  # validates the settings before queueing
     record = store.create(with_defaults(config, scenario))
     jobs.put((record["id"], "job"))
     return record
 
 
 def submit_montecarlo(backtest_id: str, config: dict) -> dict:
-    unknown = set(config) - MONTECARLO_OPTIONS
-    if unknown:
-        raise ValueError(f"unknown setting {sorted(unknown)[0]!r}")
+    read(MonteCarlo, config)  # validates the settings before queueing
     record = store.get(backtest_id)
     if record["job"]["status"] != "done":
         raise ValueError("the backtest has not finished")
@@ -122,8 +104,7 @@ def _save_downloads(backtest_id: str, result, content) -> None:
 
 
 def _run_backtest(record: dict) -> None:
-    args = arguments("report", record["config"])
-    result = backtest(args, *prepare(args))
+    result = backtest(read(Backtest, record["config"]))
     content = build_report(result.performance)
     report = report_payload(content)
     store.save(record["id"], "report.json", store.encode(report))
@@ -133,8 +114,7 @@ def _run_backtest(record: dict) -> None:
 
 
 def _run_montecarlo(record: dict) -> None:
-    args = arguments("montecarlo", {**record["config"], **record["montecarlo"]["config"]})
-    _, payload = montecarlo(args, *prepare(args))
+    _, payload = montecarlo(read(Backtest, record["config"]), read(MonteCarlo, record["montecarlo"]["config"]))
     store.save(record["id"], "montecarlo.json", store.encode(payload))
 
 
@@ -147,11 +127,16 @@ def download(backtest_id: str, filename: str) -> bytes:
         record = store.get(backtest_id)  # NotFound again if the backtest is gone
         if record["job"]["status"] != "done":
             raise
-        with engine_busy:
-            args = arguments("report", record["config"])
-            result = backtest(args, *prepare(args))
+        with backtest_busy:
+            result = backtest(read(Backtest, record["config"]))
             _save_downloads(backtest_id, result, build_report(result.performance))
         return store.read(backtest_id, filename)
+
+
+def live_run(strategy: str, name: str) -> monitor.Run:
+    if (run := monitor.find(strategy, name)) is None:
+        raise store.NotFound(f"{strategy}/{name}")
+    return run
 
 
 def _work() -> None:
@@ -159,7 +144,7 @@ def _work() -> None:
         backtest_id, key = jobs.get()
         try:
             record = store.update_job(backtest_id, key, status="running", started=store.now())
-            with engine_busy:
+            with backtest_busy:
                 (_run_backtest if key == "job" else _run_montecarlo)(record)
         except store.NotFound:
             continue
@@ -187,6 +172,13 @@ class Handler(SimpleHTTPRequestHandler):
         if not (DIST / path.lstrip("/")).is_file():
             self.path = "/index.html"  # client-side routes
         super().do_GET()
+
+    def end_headers(self):
+        if self.path.startswith("/assets/"):  # named for their contents, so a new build has new names
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+        elif not self.path.startswith("/api/"):  # a browser checks for a new build instead of showing the last one
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
 
     def _api(self) -> None:
         method = self.command
@@ -216,6 +208,20 @@ class Handler(SimpleHTTPRequestHandler):
                     self._send(HTTPStatus.OK, download(backtest_id, filename), DOWNLOADS[filename])
                 case "POST", ("backtests", backtest_id, "montecarlo"):
                     self._json(submit_montecarlo(backtest_id, body), HTTPStatus.ACCEPTED)
+                case "GET", ("live", "runs"):
+                    self._json(monitor.listing())
+                case "GET", ("live", strategy, name, "summary"):
+                    self._json(monitor.summary(live_run(strategy, name)))
+                case "GET", ("live", strategy, name, "sessions"):
+                    self._json(monitor.outline(live_run(strategy, name)))
+                case "GET", ("live", strategy, name, "tapes"):
+                    self._json(monitor.tapes(live_run(strategy, name)))
+                case "GET", ("live", strategy, name, "tape", day):
+                    if (found := monitor.finished(live_run(strategy, name), date.fromisoformat(day))) is None:
+                        raise store.NotFound(f"{strategy}/{name} has no finished session on {day}")
+                    self._json(found)
+                case "GET", ("live", strategy, name, "stream"):
+                    self._stream(monitor.stream(live_run(strategy, name)))
                 case _:
                     self._error(HTTPStatus.NOT_FOUND, "no such endpoint")
         except store.NotFound as missing:
@@ -234,6 +240,19 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _json(self, data, status=HTTPStatus.OK) -> None:
         self._send(status, json.dumps(data, allow_nan=False).encode())
+
+    def _stream(self, events) -> None:
+        """Server-sent events until the page goes away."""
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        try:
+            for name, data in events:
+                self.wfile.write(f"event: {name}\ndata: {json.dumps(data, allow_nan=False)}\n\n".encode())
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def _error(self, status, message: str) -> None:
         self._json({"error": message}, status)
@@ -269,6 +288,7 @@ def serve(port: int) -> None:
     build()
     store.interrupt_unfinished()
     threading.Thread(target=_work, daemon=True).start()
+    threading.Thread(target=monitor.warm, daemon=True).start()
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     url = f"http://127.0.0.1:{port}/"
     print(f"AlphaStudio analytics: {url}  (Ctrl-C to stop)")

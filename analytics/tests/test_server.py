@@ -95,7 +95,6 @@ class ServerTests(unittest.TestCase):
 
         with (
             patch.object(server, "backtest"),
-            patch.object(server, "prepare", return_value=(None, None)),
             patch.object(server, "build_report"),
             patch.object(server, "_save_downloads", rebuilt),
         ):
@@ -105,10 +104,10 @@ class ServerTests(unittest.TestCase):
 
     def test_saved_config_names_the_default_market(self):
         record = self.call("POST", "backtests", {"kind": "synthetic", "strategy": "chandelier"})[1]
-        self.assertEqual(record["config"]["ohlc"], "close")
+        self.assertEqual(record["config"]["ohlc"], "extrema")
         record = self.call("POST", "backtests", {"kind": "futures", "strategy": "chandelier"})[1]
         self.assertEqual(record["config"]["symbol"], "nifty")
-        record = self.call("POST", "backtests", {"kind": "extra", "strategy": "mean_revert"})[1]
+        record = self.call("POST", "backtests", {"kind": "spot-1m", "strategy": "mean_revert"})[1]
         self.assertNotIn("ohlc", record["config"])
 
     def test_failed_job_keeps_its_error(self):
@@ -124,6 +123,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.call("POST", "backtests", {**CONFIG, "output": "x.html"}), (400, {"error": "unknown setting 'output'"}))
         self.assertEqual(self.call("POST", "backtests", {**CONFIG, "strategy": "nope"})[0], 400)
         self.assertEqual(self.call("POST", "backtests", {**CONFIG, "symbol": "doge"})[0], 400)
+        self.assertEqual(self.call("POST", "backtests", {**CONFIG, "lot_size": "abc"}), (400, {"error": "lot_size must be a number"}))
         self.assertEqual(self.call("GET", "backtests/../../etc")[0], 404)
         self.assertEqual(self.call("GET", "nothing")[0], 404)
 
@@ -133,6 +133,24 @@ class ServerTests(unittest.TestCase):
         self.assertEqual((status, body["error"]), (400, "the backtest has not finished"))
         status, body = self.call("POST", f"backtests/{record['id']}/montecarlo", {"output": "x"})
         self.assertEqual((status, body["error"]), (400, "unknown setting 'output'"))
+
+    def test_the_browser_asks_again_for_the_app_so_a_new_build_shows(self):
+        with tempfile.TemporaryDirectory() as dist, patch.object(server, "DIST", Path(dist)):
+            (Path(dist) / "index.html").write_text("<!doctype html>")
+            for path in ("", "live/chandelier/run"):
+                with urlopen(f"http://127.0.0.1:{self.http.server_port}/{path}") as response:
+                    self.assertEqual((response.headers["Cache-Control"], response.read()), ("no-cache", b"<!doctype html>"))
+
+    def test_the_browser_keeps_built_files_whose_names_change_with_each_build(self):
+        with tempfile.TemporaryDirectory() as dist, patch.object(server, "DIST", Path(dist)):
+            (Path(dist) / "index.html").write_text("<!doctype html>")
+            (Path(dist) / "assets").mkdir()
+            (Path(dist) / "assets" / "index-a1b2.js").write_text("")
+            with urlopen(f"http://127.0.0.1:{self.http.server_port}/assets/index-a1b2.js") as response:
+                self.assertEqual(response.headers["Cache-Control"], "public, max-age=31536000, immutable")
+            # one that is gone, from an older build, is the app again: asked for afresh
+            with urlopen(f"http://127.0.0.1:{self.http.server_port}/assets/index-gone.js") as response:
+                self.assertEqual(response.headers["Cache-Control"], "no-cache")
 
     def test_unfinished_jobs_are_interrupted_on_startup(self):
         record = store.create(CONFIG)
