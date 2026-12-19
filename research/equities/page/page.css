@@ -1,0 +1,35 @@
+/* What is particular to this report; everything else is ui/design/. */
+.prose { max-width: 78ch; }
+.prose p + p, .prose + .prose { margin-top: var(--s3); }
+h3 + .prose { margin-bottom: var(--s4); }
+.prose strong { color: var(--strong); }
+.answer { color: var(--strong); font-size: 18px; line-height: 1.5; max-width: 70ch; }
+.findings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: var(--s6); }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); margin-bottom: var(--s4); }
+.controls select { height: 34px; padding: 0 var(--s3); border: 1px solid transparent; border-radius: var(--radius-small); background: var(--raised); color: var(--strong); }
+.report-section { scroll-margin-top: 88px; }
+#factor { scroll-margin-top: 130px; }
+.figure-title { margin-bottom: var(--s2); color: var(--strong); font-size: 13px; font-weight: 600; }
+.figure-note { margin-top: var(--s2); color: var(--muted); font-size: 12px; }
+tr.base > * { color: var(--strong); font-weight: 600; }
+tr.group > th { padding-top: var(--s4); color: var(--muted); font-size: 12px; font-weight: 500; }
+tbody th { color: var(--strong); font-weight: 500; white-space: nowrap; }
+#one-months :is(th, td) { padding-inline: 6px; }
+
+.plot { width: 100%; height: auto; overflow: visible; color: var(--muted); }
+.plot text { fill: currentColor; font-size: 11px; font-variant-numeric: tabular-nums; }
+.plot .value { fill: var(--strong); }
+
+table.matrix { width: auto; border-collapse: separate; border-spacing: 2px; font-size: 10px; }
+.matrix th, .matrix td { padding: 0; border: 0; }
+.matrix tbody th { padding-right: var(--s2); color: var(--muted); font-weight: 400; text-align: right; }
+.matrix tbody tr.family th { color: var(--strong); font-weight: 600; }
+.matrix td { width: 23px; min-width: 23px; height: 23px; border-radius: 4px; color: var(--strong); text-align: center; font-variant-numeric: tabular-nums; }
+.matrix thead th { height: 28px; color: var(--muted); text-align: center; }
+.matrix td.with { background: color-mix(in srgb, var(--series-2) var(--heat), transparent); }
+.matrix td.apart { background: color-mix(in srgb, var(--series-3) var(--heat), transparent); }
+
+.method-list { margin: 0; padding-left: var(--s6); }
+.method-list li { margin-bottom: var(--s2); max-width: 90ch; }
+footer { color: var(--muted); font-size: 12px; }
+@media print { body { background: white; } .topbar, .section-nav, .controls { display: none; } .panel { break-inside: avoid; } }

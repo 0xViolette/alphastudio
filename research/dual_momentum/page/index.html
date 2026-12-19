@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dual momentum, tested</title>
+<style>$CSS</style>
+</head>
+<body>
+<header class="topbar">
+  <p class="wordmark"><strong>Sisyphus Research</strong><span>AlphaStudio</span></p>
+  <div class="topbar-end"><button id="theme-toggle" class="button icon quiet" type="button"></button></div>
+</header>
+<main class="page exported">
+<header class="page-header">
+  <div>
+    <h1>Dual momentum, tested</h1>
+    <p>Two factorlab videos, rebuilt and checked.</p>
+  </div>
+</header>
+<noscript><p class="error">This report requires JavaScript to render its tables and charts.</p></noscript>
+<nav class="section-nav" aria-label="Sections">
+  <a href="#answer">Answer</a><a href="#video">The mistake</a><a href="#history">Since 2001</a><a href="#skill">Is it skill</a><a href="#elsewhere">Other markets</a><a href="#paid">Paid strategy</a><a href="#method">Method</a>
+</nav>
+<div class="chapters">
+
+<section class="report-section" id="answer">
+  <h2>The answer</h2>
+  <p class="answer">The ₹482 in <a href="https://www.youtube.com/watch?v=MC71yZnAhRo">Backtesting Dual Momentum Strategy</a> comes from a spreadsheet mistake. Each week’s gain went to a choice made with that same week’s closing price. When a choice earns only from the next week on, ₹100 becomes ₹294. That is 12.6% a year, next to 12.2% for just holding the NIFTY fund.</p>
+  <p class="answer">Corrected, this free rule still does one useful thing: it falls about half as far as stocks. But half NIFTY and half gold did that too, earned more, and needs no signals.</p>
+  <p class="answer">The paid strategy in <a href="https://www.youtube.com/watch?v=rvh37PiG9d4">1 Year of Dual Momentum Quant Strategy</a> had a good year, and its 22-point lead is believable. It is not proof. In my 20-year test of the same rules, a lead that large came up in about one in four one-year stretches, and the strategy was behind the NIFTY 50 in almost half of them.</p>
+  <div id="answer-table"></div>
+  <div class="findings">
+    <article class="insight negative"><h3>Wrong: ₹482, 18.8% a year, 11% worst fall</h3><p>All of the extra comes from the 36 weeks in which the choice changed. The sheet books a 44% gain for them; an investor would have lost 12%. The author has since corrected the sheet and the video’s description, but not the video or the <a href="https://momentumlab.substack.com/p/backtesting-dual-momentum-strategy">blog post</a>.</p></article>
+    <article class="insight positive"><h3>Right: it falls less than stocks</h3><p>Its worst fall since 2001 was 31%, against 59% for the NIFTY 50. It also fell less than stocks in all 21 countries I tried.</p></article>
+    <article class="insight warn"><h3>Not shown: that the timing adds anything</h3><p>The same choices moved to other dates did better 22% of the time. None of 77 settings had a better Sharpe than half and half.</p></article>
+    <article class="insight neutral"><h3>Mixed: other markets</h3><p>In the US the rule beat half and half by 2.4 points a year since 1972, but has trailed it since 2015. In 19 of 21 countries since 2001 half and half had the better Sharpe.</p></article>
+    <article class="insight positive"><h3>Believable: the paid strategy’s year</h3><p>Nearly all the market figures in its review are right. The same rules made 4% to 26% over that year in my test, depending only on the day of the month they trade.</p></article>
+    <article class="insight warn"><h3>Not published: the 20-year test</h3><p>The video mentions one but shows no results. My version lost 51% in 2008. From 2016 to 2020 it made 5% a year while the NIFTY 50 made 13%.</p></article>
+  </div>
+</section>
+
+<section class="report-section" id="video">
+  <div class="chapter-head"><h2>The mistake in the backtest video</h2>
+    <p class="prose">The free rule: once a week, compare what the NIFTY fund and the gold fund gained in 28 weeks. Hold the better one if it beat a deposit’s 3%, otherwise the deposit. On the author’s own prices my code gives the published total and worst fall to the second decimal, with the mistake and without it.</p></div>
+  <div id="video-chart"></div>
+  <div><h3>Four of the 36 weeks</h3>
+    <p class="prose">The choice is known only at Friday’s close, when the week it earns in the video is already over. The mistake helped in 31 of the 36 weeks in which the choice changed.</p>
+    <div id="video-weeks"></div></div>
+  <div><h3>Their figures and mine</h3><div id="video-claims"></div>
+    <p class="figure-note">On the author’s weekly prices, with no costs, as in the sheet. Those prices are right: 99.6% of them are within 0.1% of the exchange’s closes. They include dividends, because the fund has kept them in its price since 2015.</p></div>
+</section>
+
+<section class="report-section" id="history">
+  <div class="chapter-head"><h2>The corrected rule since 2001</h2>
+    <p class="prose">The NIFTYBEES and GOLDBEES funds, and before they existed the Sensex with dividends and the world gold price in rupees. A choice made at a week’s last close is traded at the next day’s close, and each order costs 0.1%.</p></div>
+  <div id="history-chart"></div>
+  <div id="history-table"></div>
+  <div><h3>After tax</h3><p class="prose">The rule switches five to six times a year, so most of its gains are taxed as short-term. Holding pays most of its tax once, at the end, at the lower rate.</p><div id="history-tax"></div>
+    <p class="figure-note">2026 rates for all years: 20% on stocks sold within a year and 12.5% later, 30% and 12.5% on gold, 30% on interest. Everything is sold at the end. No surcharge or cess.</p></div>
+  <section class="panel"><div class="panel-head"><h3>Year by year, after costs</h3></div><div class="panel-body" id="history-years"></div></section>
+</section>
+
+<section class="report-section" id="skill">
+  <div class="chapter-head"><h2>Is it skill</h2></div>
+  <div><h3>Against luck</h3><p class="prose">I kept the rule’s own sequence of holdings and moved it to 1,179 other starting dates. It then holds each investment as long and trades as often, but at the wrong times. If the timing were skill, the real dates would beat nearly all of them. They beat 78%.</p>
+    <div id="luck-chart"></div></div>
+  <div><h3>Other settings</h3><div id="grid-controls" class="controls"></div><div id="grid-table"></div></div>
+  <div><h3>One change at a time</h3><div id="changes-table"></div></div>
+</section>
+
+<section class="report-section" id="elsewhere">
+  <div class="chapter-head"><h2>Other markets</h2>
+    <p class="prose">The same rule with the same settings, never adjusted: US stocks, gold and treasury bills since 1972, and one fund a country since 2001, all in dollars.</p></div>
+  <div><h3>The US since 1972</h3><div id="us-chart"></div><div id="us-table"></div>
+    <p class="figure-note">Monthly averages, because gold prices this old are averages; a full month is skipped between choice and trade. When I redraw history from random blocks of itself, the rule comes out ahead of half and half in 91% of draws for the US and 35% for India.</p></div>
+  <div><h3>21 countries since 2001</h3><div id="country-controls" class="controls"></div><div id="country-chart"></div></div>
+</section>
+
+<section class="report-section" id="paid">
+  <div class="chapter-head"><h2>The paid strategy in the review video</h2>
+    <p class="prose">The <a href="https://momentumlab.substack.com/p/dual-momentum-quant-an-honest-review">written review</a> gives most of the rules. Each month, rank large caps, mid and small caps, gold and debt, and give half the money to each of the best two. Hold a chosen kind of shares through its 15 leaders. It does not say how far back the rankings look, when a share is dropped, or on which day it trades.</p></div>
+  <div><h3>The claims</h3><div id="paid-claims"></div></div>
+  <div><h3>The reviewed year, with the gaps filled in every sensible way</h3><div id="live-chart"></div></div>
+  <div><h3>The same rules over 20 years</h3><div id="paid-chart"></div><div id="paid-table"></div></div>
+  <div><h3>Does the answer depend on how I filled the gaps?</h3><div id="readings-chart"></div></div>
+  <div><h3>Which part earns the money</h3>
+    <p class="prose">Picking the leading shares does. Choosing between the four classes adds return but also risk: a quarter in each, all the time, had the better Sharpe.</p>
+    <div id="parts-table"></div></div>
+</section>
+
+<section class="report-section" id="method">
+  <h2>Method</h2>
+  <ul class="method-list prose">
+    <li><strong>The author’s own prices first.</strong> The <a href="https://docs.google.com/spreadsheets/d/1nklAgPjhQZZananGkLF0kegfHTKxnER1T1_iDh-vE6k">spreadsheet</a> is public. My code gives 382.33% with the choice and the return in the same week, and 193.88% one week apart. The description now says 193.89%.</li>
+    <li><strong>No look into the future.</strong> An automatic test cuts the prices at different days and checks that no earlier choice changes.</li>
+    <li><strong>Prices.</strong> NSE’s daily files for shares and funds; Nubra’s closes for both funds agree with them within 0.1% on every day from 2015 to October 2026. World gold and country funds from Yahoo, the rupee from the Federal Reserve, US stocks and treasury bills from Kenneth French, old gold from the World Bank.</li>
+    <li><strong>The share test</strong> includes companies that later vanished. Large caps are the 100 most traded shares, mid and small caps the next 400. My accounts match the engine of the earlier share study to 0.1 point a year.</li>
+    <li><strong>Nothing was picked for its result.</strong> The free rule’s settings are the video’s. My version of the paid strategy ranks by 12-month return and takes the best two, as the author’s own rotation sheet does, and was fixed before the first run.</li>
+  </ul>
+  <h3>What could still be wrong</h3>
+  <ul class="method-list prose">
+    <li><strong>Gold had a great 25 years.</strong> It made 13% a year in rupees, which flatters half and half as well as the rule. In the US from 1980 to 2000 gold lost 4% a year, and plain stocks beat both by 8 points or more.</li>
+    <li><strong>The early years are stand-ins.</strong> Before March 2007 gold is the world price without India’s import duty. Before 2005 stocks are the Sensex with an assumed 1.5% dividend, and until 2012 the fund’s dividend is an assumed 1.2%.</li>
+    <li><strong>The countries are not 21 separate tests.</strong> They share the same gold and the same crises.</li>
+    <li><strong>The paid strategy may differ from my version.</strong> It has held three classes at once, though its review says two, so its exact rules cannot be known from outside. Mine leaves out REITs, InvITs and micro caps, and treasury bills stand in for debt.</li>
+    <li><strong>Smaller shares</strong> have wider spreads in a panic than my cost model assumes.</li>
+  </ul>
+</section>
+</div>
+<footer>Sisyphus Research. Charts: TradingView Lightweight Charts™ (Apache-2.0).</footer>
+</main>
+<script id="data" type="application/json">$DATA</script>
+<script>$CHART_LIBRARY</script>
+<script>$JAVASCRIPT</script>
+</body>
+</html>

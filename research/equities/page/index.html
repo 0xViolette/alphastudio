@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Share portfolios on NSE</title>
+<style>$CSS</style>
+</head>
+<body>
+<header class="topbar">
+  <p class="wordmark"><strong>Sisyphus Research</strong><span>AlphaStudio</span></p>
+  <div class="topbar-end"><button id="theme-toggle" class="button icon quiet" type="button"></button></div>
+</header>
+<main class="page exported">
+<header class="page-header">
+  <div>
+    <h1>Share portfolios on NSE</h1>
+    <p>Does holding the best-ranked shares pay? Tested 2006 to 2026.</p>
+  </div>
+</header>
+<noscript><p class="error">This report requires JavaScript to render its tables and charts.</p></noscript>
+<nav class="section-nav" aria-label="Sections">
+  <a href="#answer">Answer</a><a href="#compared">Portfolios</a><a href="#factors">Factors</a><a href="#built">Settings and costs</a><a href="#real">Is it real</a><a href="#trend">With chandelier</a><a href="#method">Method</a>
+</nav>
+<div class="chapters">
+
+<section class="report-section" id="answer">
+  <h2>The answer</h2>
+  <p class="answer">Only one of five factors paid after costs in every period: momentum. Holding the 30 best-ranked shares beat holding all 300 by 9 points a year in 2006–2015, 9 points in 2016–2020, and 14 points in 2021–2026, the years that stayed sealed until every rule was fixed.</p>
+  <p class="answer">It does not meet your targets alone. The return is there, but its worst falls are deeper than the market’s. With 30 to 50% of the money in it and the rest in chandelier, the pair met all three targets over 2010–2026.</p>
+  <div id="answer-targets"></div>
+  <p class="figure-note">Momentum, 30 shares, after costs on ₹5 crore and before tax. The mix is 40% in these shares and 60% in chandelier on NIFTY futures; chandelier’s own rules were tuned on these years, so expect less from it.</p>
+  <div class="findings">
+    <article class="insight neutral"><h3>Genuine alpha: none proven</h3><p>Once the market, small size, value and the published momentum factor are taken out, 1.5% a year is left (t 0.6). This is a well-known premium collected well, not a new edge.</p></article>
+    <article class="insight warn"><h3>Market beta: most of the risk</h3><p>In 2008 the portfolio lost 73% while the NIFTY 50 lost 59%. With NIFTY futures sold against it, 13% a year is left with a worst fall of 39%.</p></article>
+    <article class="insight positive"><h3>Factor exposure: momentum, in smaller shares</h3><p>The effect is strongest among the 100 least traded of the 300 (24% a year, t 4.7) and weakest among the 100 most traded (12%, t 2.3).</p></article>
+    <article class="insight negative"><h3>Statistical artefacts: what looked good and was not</h3><p>Quality led all shares by 4 points a year before 2021 and trailed by 9 after. Low volatility went from 7 points ahead to 5 behind. Picking the best setting each January did worse than never changing it.</p></article>
+    <article class="insight positive"><h3>Survives costs: momentum only</h3><p>Costs take 1 to 2% a year from momentum. Reversal is real before costs, but trading it every week costs 16 to 33% a year. Value and earnings led after 2021 but trailed before, so they are leads, not results.</p></article>
+    <article class="insight neutral"><h3>Worth paper trading: momentum</h3><p>It passes the test set for that beforehand: ahead of all shares and of the NIFTY 500 in all three periods, still ahead at doubled costs, and it raises the Sharpe of a mix with chandelier.</p></article>
+  </div>
+</section>
+
+<section class="report-section" id="compared">
+  <div class="chapter-head"><h2>Portfolios compared</h2>
+    <p class="prose">Each portfolio holds the 30 best-ranked of the 300 most traded shares in equal parts. A share is sold once it ranks below 60. All returns include dividends and, unless they say otherwise, all costs on ₹5 crore.</p></div>
+  <div><div id="compare-controls" class="controls"></div><div id="compare-table"></div>
+    <p class="figure-note">Sharpe and Sortino are measured above the treasury-bill rate. “Unexplained” is the yearly return that market, size, value and momentum together do not explain, with its t-statistic; above 2 is unlikely to be luck.</p></div>
+  <div><h3>One portfolio up close</h3><div id="one-controls" class="controls"></div><div id="one-chart"></div>
+    <p class="figure-note">What ₹1 became, on a scale where equal steps are equal percentages, and below it the fall from the last peak. Weekly closes.</p></div>
+  <section class="panel"><div class="panel-head"><h3>Month by month, after costs</h3></div><div class="panel-body" id="one-months"></div></section>
+  <section class="panel"><div class="panel-head"><h3>Year by year, after costs</h3></div><div class="panel-body" id="one-years"></div></section>
+</section>
+
+<section class="report-section" id="factors">
+  <div class="chapter-head"><h2>Each factor on its own</h2>
+    <p class="prose">The spread is what the best fifth of the shares earned above the worst fifth in a year, before costs, with its t-statistic. The last two columns are its 30 best shares in 2021–2026, after costs. Click a row to see that signal below.</p></div>
+  <div id="factors-table"></div>
+  <div id="factor"><h3>One signal up close</h3><div id="factor-controls" class="controls"></div>
+    <div class="stack loose"><div id="factor-fifths" class="grid-4"></div>
+    <div class="grid-2"><div id="factor-decay"></div><div id="factor-line"></div></div><div id="factor-table"></div></div></div>
+  <div><h3>How the factors move together</h3>
+    <p class="prose">Correlation of the monthly spreads. Blue moves together, amber moves apart.</p>
+    <div id="correlation-table"></div></div>
+</section>
+
+<section class="report-section" id="built">
+  <div class="chapter-head"><h2>Settings and costs</h2>
+    <p class="prose">One thing changes at a time; everything else stays at the base setting. No setting was picked from this table.</p></div>
+  <div><div id="settings-controls" class="controls"></div><div id="settings-table"></div></div>
+  <div><h3>Settings picked as one would have at the time</h3><div id="walk-table"></div></div>
+  <div><h3>What costs take</h3><div id="cost-controls" class="controls"></div><div class="stack loose"><div id="cost-families"></div><div id="cost-parts"></div></div></div>
+</section>
+
+<section class="report-section" id="real">
+  <div class="chapter-head"><h2>Is it real</h2></div>
+  <div id="real-controls" class="controls"></div>
+  <div><h3>Against luck</h3><p class="prose">Random portfolios hold as many shares, trade as much and pay the same costs, but have no skill.</p><div id="real-luck" class="grid-2"></div></div>
+  <div id="real-bootstrap"></div>
+  <div><h3>Without its best parts</h3><div id="real-without"></div></div>
+  <div><h3>How much money it can take</h3><div id="real-capacity"></div></div>
+  <div><h3>In good and bad markets</h3><div class="stack loose"><div id="real-markets"></div><div id="real-falls"></div></div></div>
+  <div><h3>Which shares it works in</h3><div id="real-parts"></div></div>
+  <div><h3>Beside NSE’s own factor indices</h3><p class="prose">Index funds follow these. Three of my four portfolios land close to them, which supports the calculations. Momentum does not. The second table shows where the gap comes from; about 6 points of it, between the index and my copy of it, stay unexplained.</p>
+    <div class="stack loose"><div id="nse-indices"></div><div id="nse-steps"></div></div></div>
+  <div><h3>With prices from another source</h3><p class="prose">Momentum ranked and paid with Nubra’s own closes, starting afresh in January 2021. Those closes leave out dividends, so both returns are lower; the lead is what matters.</p>
+    <div id="second-source"></div></div>
+</section>
+
+<section class="report-section" id="trend">
+  <div class="chapter-head"><h2>Beside chandelier</h2>
+    <p class="prose">Chandelier trades futures or options on margin, so its returns count above cash, like the shares’ here.</p></div>
+  <div id="mix-controls" class="controls"></div>
+  <div class="grid-2"><div id="mix-chart"></div><div id="mix-table"></div></div>
+</section>
+
+<section class="report-section" id="method">
+  <h2>Method</h2>
+  <ul class="method-list prose">
+    <li><strong>Rules first.</strong> The plan, with its pass marks, was written before any result: design on 2006–2015, check on 2016–2020, and 2021–2026 opened once. 87 portfolios were tried in all. The chance that momentum’s Sharpe is more than the best of 87 worthless ones is 94% over the whole period, but only 64% on the sealed years alone.</li>
+    <li><strong>Shares.</strong> Each day’s 300 most traded over the past six months, with at least ₹1 crore traded a day and a year of history. Companies that later vanished are included and held to their last day.</li>
+    <li><strong>Trading.</strong> A ranking uses closes up to one day; the trade happens at the next day’s average price. A share locked at its limit is not traded. Four portfolios start on different days and are averaged.</li>
+    <li><strong>Costs.</strong> Today’s STT, stamp duty, exchange and SEBI fees, GST, ₹20 an order, ₹15.34 a sale, half the bid–ask spread by how much a share trades, and an impact that grows with the order.</li>
+    <li><strong>Accounts</strong> count from 1 July after a March year end, and quarters 60 days after they end. They start in 2015, so quality, value and earnings have a shorter test. Lenders have no debt or cash-flow ratios.</li>
+    <li><strong>Prices were checked twice.</strong> Of almost 500,000 daily returns since 2020, 99.5% are within 0.1 point of Nubra’s own history. The rest are mostly dividends, demergers and rights issues.</li>
+  </ul>
+  <h3>What could still be wrong</h3>
+  <ul class="method-list prose">
+    <li><strong>Size of the universe.</strong> 300 was fixed beforehand, but it was also the best of the three sizes after 2021: 200 shares made 25% a year, 500 made 28%, and 300 made 33%.</li>
+    <li><strong>Strong years for smaller shares.</strong> All 300 shares made 19% a year in 2021–2026, against 8% before. A repeat should not be planned on.</li>
+    <li><strong>Spreads are today’s.</strong> They were fitted on December 2026 quotes. The early years had wider ones, so 2006–2015 is somewhat flattered. At doubled costs the lead stays.</li>
+    <li><strong>Accounts may be restated.</strong> Nubra gives no publication dates. Annual figures match what was first reported where I could check.</li>
+    <li><strong>No analyst estimates.</strong> Earnings surprises could not be tested with free data.</li>
+    <li><strong>Tax.</strong> At 20% on each year’s gain, momentum’s 21.5% a year over the whole period becomes 17.6%.</li>
+  </ul>
+  <div id="checks-table"></div>
+</section>
+</div>
+<footer>Sisyphus Research. Charts: TradingView Lightweight Charts™ (Apache-2.0).</footer>
+</main>
+<script id="data" type="application/json">$DATA</script>
+<script>$CHART_LIBRARY</script>
+<script>$JAVASCRIPT</script>
+</body>
+</html>
