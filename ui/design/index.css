@@ -2,6 +2,7 @@
    (analytics/page.py). See README.md for the contract. */
 @import "./fonts.css";
 @import "./tokens.css";
+@import "./palettes.css";
 @import "./base.css";
 @import "./layout.css";
 @import "./surfaces.css";

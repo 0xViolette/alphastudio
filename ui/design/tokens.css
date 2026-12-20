@@ -1,0 +1,90 @@
+/* Tokens: what every palette shares, in dark and light (ADR 0018); palettes.css holds what each changes.
+   Green, red and amber only ever mean up, down and a warning. The page has a soft light behind it (--glow
+   over --bg) and its panels are clear enough to let it through (--surface, with a hairline --edge); what
+   floats over them is frosted glass (--glass, --frost, --rim), so the page passes beneath it blurred. */
+:root {
+  --bg: #08090a;
+  --glow: none;
+  --surface: rgba(255, 255, 255, 0.055);
+  --edge: rgba(255, 255, 255, 0.1);
+  --raised: rgba(255, 255, 255, 0.08);
+  --thumb: rgba(255, 255, 255, 0.16);
+  --glass: rgba(38, 38, 41, 0.4);
+  --glass-thick: rgba(38, 38, 41, 0.62);
+  --sheen: #262629;
+  --shadow: 0 12px 40px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+  --rim: inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+  --frost: blur(18px) saturate(170%);
+  --glass-clear: color-mix(in srgb, var(--glass) 15%, transparent);
+  --frost-clear: blur(14px) saturate(190%);
+  --border: rgba(255, 255, 255, 0.11);
+  --grid: rgba(255, 255, 255, 0.06);
+  --text: #d6d6db;
+  --strong: #f5f5f7;
+  --muted: #9a9aa1;
+  --faint: #636368;
+  --accent: #f5f5f7;
+  --on-accent: #0b0b0c;
+  --positive: #3ecf7f;
+  --negative: #ff6b60;
+  --warning: #f2b03d;
+  --series-1: #f5f5f7;
+  --series-2: #7d9ce6;
+  --series-3: #e0a64a;
+  --series-4: #4fb7bd;
+  --series-5: #d77fae;
+  --series-6: #b39d88;
+  --sans: -apple-system, BlinkMacSystemFont, "Geist", sans-serif;
+  --head: var(--sans);
+  --mono: var(--sans);
+  --size: 14px;
+  --ease: cubic-bezier(0.3, 0.9, 0.3, 1);
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s6: 24px;
+  --s8: 32px;
+  --s12: 48px;
+  --radius: 18px;
+  --radius-small: 8px;
+  --capsule: calc(var(--radius) * 2);
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --bg: #eceef1;
+  --surface: rgba(255, 255, 255, 0.58);
+  --edge: rgba(255, 255, 255, 0.85);
+  --raised: rgba(0, 0, 0, 0.05);
+  --thumb: #ffffff;
+  --glass: rgba(255, 255, 255, 0.4);
+  --glass-thick: rgba(255, 255, 255, 0.62);
+  --glass-clear: color-mix(in srgb, var(--glass) 40%, transparent);
+  --sheen: #ffffff;
+  --shadow: 0 10px 34px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.07);
+  --rim: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 0 0 1px rgba(255, 255, 255, 0.5), 0 0 0 0.5px rgba(0, 0, 0, 0.1);
+  --border: rgba(0, 0, 0, 0.1);
+  --grid: rgba(0, 0, 0, 0.06);
+  --text: #333336;
+  --strong: #1d1d1f;
+  --muted: #66666b;
+  --faint: #8e8e93;
+  --accent: #1d1d1f;
+  --on-accent: #ffffff;
+  --positive: #137a45;
+  --negative: #c9271c;
+  --warning: #8f5a00;
+  --series-1: #1d1d1f;
+  --series-2: #3a62b5;
+  --series-3: #a86207;
+  --series-4: #0d7d84;
+  --series-5: #a6457a;
+  --series-6: #7d6a58;
+  color-scheme: light;
+}
+
+/* Where the computer asks for less transparency, the glass is solid. */
+@media (prefers-reduced-transparency: reduce) {
+  :root { --solid: color-mix(in srgb, var(--strong) 9%, var(--bg)); --glass: var(--solid) !important; --glass-thick: var(--solid) !important; --glass-clear: var(--solid) !important; --surface: var(--solid) !important; --glow: none !important; --frost: none !important; --frost-clear: none !important; }
+}

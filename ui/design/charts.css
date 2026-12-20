@@ -1,0 +1,40 @@
+/* Chart hosts, readouts and legends. Charts stand on the page without a frame. */
+.chart-box { position: relative; }
+.chart { position: relative; width: 100%; height: 300px; }
+.chart.tall { height: calc(100vh - 260px); min-height: 520px; }
+.chart.short { height: 200px; }
+.chart.large { height: 440px; }
+.chart.hero-chart { height: 360px; }
+.chart.medium-chart { height: 240px; }
+@media (max-width: 720px) { .chart.large { height: 360px; } }
+.chart-box:fullscreen { padding: var(--s6); background: var(--glow), var(--bg); }
+.chart-box:fullscreen .chart { height: calc(100vh - 96px); }
+.readout { position: absolute; top: var(--s2); left: var(--s2); z-index: 2; display: flex; flex-wrap: wrap; gap: 2px var(--s3); max-width: 75%; padding: var(--s1) var(--s2); border-radius: var(--radius-small); font-size: 12px; font-variant-numeric: tabular-nums; pointer-events: none; }
+.readout:empty { display: none; }
+/* A line under a chart saying what the pointer is on (the Monte Carlo charts). */
+.chart-readout { min-height: 20px; margin: var(--s2) 0 0; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.readout i { display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 2px; }
+.chart-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--s2); margin-bottom: var(--s3); }
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s4); font-size: 13px; color: var(--muted); }
+/* In a section's head it takes the room its buttons leave, and drops below them only when that is too little. */
+.panel-head > .legend { flex: 1 1 0; min-width: 12rem; }
+.legend-group { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s3); }
+.legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.legend-item i { width: 12px; height: 2px; border-radius: 1px; }
+.legend-item i.band { height: 9px; }
+.legend-items { display: contents; }
+/* With values each group is a row of its own, the groups' names down the left. */
+.legend.valued { display: grid; font-size: 12px; }
+.legend.valued .legend-group { display: grid; grid-template-columns: 98px 1fr; align-items: start; }
+.legend.valued .legend-items { display: flex; flex-wrap: wrap; gap: 0 14px; }
+.legend.valued .legend-item { gap: 5px; }
+.legend.valued .legend-item i { width: 10px; }
+@media (max-width: 640px) { .legend.valued .legend-group { grid-template-columns: 1fr; } }
+.legend-value { color: var(--strong); font-family: var(--mono); }
+.legend + .chart { margin-top: var(--s3); }
+.legend button { min-height: 26px; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; cursor: pointer; }
+.legend-title { font-weight: 600; color: var(--text); text-align: left; white-space: nowrap; }
+.legend button:hover { color: var(--strong); }
+.legend button[aria-pressed="false"] { opacity: 0.35; }
+
+svg.distribution { width: 100%; height: 220px; color: var(--muted); }

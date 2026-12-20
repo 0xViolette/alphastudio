@@ -1,0 +1,35 @@
+/* Shared page frame: global chrome, page titles and primary tabs use the same responsive gutter.
+   Analytical content can remain narrower in .view-body; chart-led views use the available width. */
+.page { display: flex; flex-direction: column; gap: var(--s6); width: 100%; max-width: 1504px; margin: 0 auto; padding: var(--s6) var(--s8) 96px; }
+.page.wide { max-width: none; }
+.page.exported { max-width: 1200px; margin: 0 auto; }
+.view-body { display: flex; flex-direction: column; gap: var(--s8); width: 100%; }
+/* A page read by scrolling: a hero, then chapters, set apart by space instead of boxes. */
+.chapters { display: flex; flex-direction: column; gap: var(--s6); min-width: 0; }
+.chapters > .report-section { gap: var(--s8); }
+.chapters h3 { margin-bottom: var(--s3); }
+.chapters .panel h3 { margin-bottom: 0; }
+.chapter-head { display: grid; gap: var(--s3); }
+.chapters .cards { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.hero { display: flex; flex-direction: column; gap: var(--s6); min-width: 0; }
+.hero-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--s4) var(--s6); }
+.hero-top span { color: var(--muted); font-size: 13px; }
+.report-section, .view-section { display: flex; flex-direction: column; gap: var(--s4); min-width: 0; }
+/* One glass bar over every page, inset from the window's edges so the page shows around it as it passes beneath. */
+.topbar { position: sticky; top: var(--s3); z-index: 6; display: flex; align-items: center; justify-content: space-between; gap: var(--s4); height: 52px; margin: var(--s3) var(--s8); padding: 0 9px 0 22px; border-radius: var(--capsule); }
+.topbar-end { display: flex; flex: none; align-items: center; gap: var(--s1); }
+.page-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s4); min-width: 0; }
+.page-header > div { min-width: 0; }
+.page-header p { margin-top: var(--s2); color: var(--muted); }
+.wordmark { display: flex; flex-direction: column; margin: 0; line-height: 1.2; }
+.wordmark strong { color: var(--strong); font-size: 14px; font-weight: 650; }
+.wordmark span { color: var(--muted); font-size: 11px; }
+@media (max-width: 900px) {
+  .topbar { margin: var(--s3); }
+  .page { gap: var(--s6); padding: var(--s6) var(--s4) 80px; }
+  .view-body { gap: var(--s6); }
+  .chapters { gap: var(--s6); }
+  .chapters > .report-section, .hero { padding: 20px; }
+  .chapters .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .page-header { flex-direction: column; }
+}

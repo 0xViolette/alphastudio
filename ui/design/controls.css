@@ -1,0 +1,74 @@
+/* Buttons, form fields and keycaps. A button is a capsule with a lit rim that gives under a press; the
+   primary one is tinted. */
+kbd { display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); font: 500 11px/16px var(--sans); text-align: center; }
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 var(--s4);
+  border: 0;
+  border-radius: var(--capsule);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--strong);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s, color 0.15s, scale 0.3s var(--ease);
+}
+.button:hover:not(:disabled) { background: color-mix(in srgb, var(--strong) 8%, var(--surface)); }
+.button:active:not(:disabled) { scale: 0.97; transition-duration: 0.15s, 0.15s, 0.1s; }
+.button:disabled { opacity: 0.45; cursor: default; }
+.button.primary { background: var(--accent); box-shadow: none; color: var(--on-accent); font-weight: 600; }
+.button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 84%, var(--bg)); }
+.button.danger { color: var(--negative); }
+.button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--negative) 14%, transparent); color: var(--negative); }
+.button.small { height: 28px; padding: 0 10px; font-size: 13px; }
+.button.icon { width: 34px; padding: 0; }
+.button.small.icon { width: 28px; }
+/* A quiet button has no outline until it is pointed at: for toolbars of many. */
+.button.quiet { background: transparent; box-shadow: none; color: var(--muted); }
+.button.quiet:hover:not(:disabled) { color: var(--strong); }
+.button[aria-pressed="true"] { background: var(--thumb); color: var(--strong); }
+/* A row of choices in a sunken track. The chosen one is lifted, and the lift slides to the next choice. */
+.segmented { position: relative; display: inline-flex; padding: 2px; border-radius: var(--capsule); background: var(--raised); anchor-scope: --chosen; }
+.segmented .button { z-index: 1; background: none; box-shadow: none; color: var(--muted); }
+.segmented .button:hover:not(:disabled), .segmented .button[aria-pressed="true"] { background: none; color: var(--strong); }
+.segmented .button[aria-pressed="true"], .tab[aria-current="page"], .section-nav a[aria-current="location"] { anchor-name: --chosen; }
+.segmented:has([aria-pressed="true"])::before, :is(.sections, .strategies, .tabs, .section-nav):has([aria-current])::before {
+  content: "";
+  position: absolute;
+  position-anchor: --chosen;
+  inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
+  border-radius: var(--capsule);
+  background: var(--thumb);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+  transition: left 0.3s var(--ease), right 0.3s var(--ease);
+}
+
+/* Icons, stroked in the text colour. The theme switch's holds a sun and a moon and shows the one for the
+   theme, each turning in as the other goes. */
+svg.icon { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.theme-icon { overflow: visible; }
+.theme-icon .sun, .theme-icon .moon { transform-box: fill-box; transform-origin: center; transition: transform 0.35s ease, opacity 0.2s ease; }
+:root:not([data-theme="light"]) .theme-icon .sun, [data-theme="light"] .theme-icon .moon { opacity: 0; transform: rotate(-90deg) scale(0.5); }
+
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.field > span { font-size: 12px; color: var(--muted); }
+/* Every text input and select: one height, one shape. */
+.input, .field input, .field select {
+  height: 34px;
+  padding: 0 var(--s3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-small);
+  background: var(--raised);
+}
+.input:hover, .field input:hover, .field select:hover { border-color: color-mix(in srgb, var(--muted) 45%, transparent); }
+.input:invalid, .field input:invalid { border-color: var(--negative); }
+.input.wide { width: 100%; }
+/* A checkbox and its words, as tall as an input so it lines up in a .form-grid. */
+.check { display: inline-flex; align-items: center; gap: var(--s2); min-height: 32px; cursor: pointer; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--s4); }

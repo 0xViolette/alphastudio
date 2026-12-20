@@ -1,10 +1,9 @@
-/* What is particular to the exported report; everything else is design/. */
-.page-header h1 { margin-top: var(--s1); }
+/* What is particular to the exported report; everything else is ui/design/. */
 #report { min-width: 0; }
 .chart.tall { height: 560px; min-height: 0; } /* the export is a document, not a full-window app */
-.chart-info { min-height: 3.2em; margin: 0 0 var(--s2); font: 11px var(--mono); color: var(--muted); white-space: pre-wrap; }
+.chart-info { min-height: 3.2em; margin: 0 0 var(--s3); font: 12px/1.6 var(--sans); font-variant-numeric: tabular-nums; color: var(--muted); white-space: pre-wrap; }
 @media print {
   body { background: white; }
-  .button, .chart-tools { display: none; }
-  .panel { break-inside: avoid; backdrop-filter: none; }
+  .topbar, .button, .chart-tools { display: none; }
+  .panel { break-inside: avoid; }
 }

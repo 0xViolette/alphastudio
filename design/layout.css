@@ -1,9 +1,0 @@
-/* The page frame and the grids that lay out panels. */
-.page { display: flex; flex-direction: column; gap: var(--s3); max-width: 1680px; margin: 0 auto; padding: var(--s4) var(--s6) var(--s6); }
-.page-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s4); }
-.page-header p { color: var(--muted); }
-.eyebrow { font-size: 11px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); }
-@media (max-width: 900px) {
-  .page { padding: var(--s3); }
-  .page-header { flex-direction: column; }
-}

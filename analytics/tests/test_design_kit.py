@@ -1,13 +1,12 @@
-"""The design kit (design/) is the one place styling is defined: pages hold no
+"""The design kit (ui/design/) is the one place styling is defined: pages hold no
 colour literals of their own, and the kit's own references resolve."""
 
 import re
 import unittest
-from pathlib import Path
 
 from analytics.page import KIT, kit_css, kit_js
 
-ROOT = KIT.parent
+ROOT = KIT.parent.parent
 COLOUR = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(")
 PAGE_FILES = [
     *ROOT.glob("ui/src/**/*.css"),
@@ -27,7 +26,7 @@ class DesignKitTests(unittest.TestCase):
             found = COLOUR.findall(text)
             if found:
                 offenders[str(path.relative_to(ROOT))] = sorted(set(found))
-        self.assertEqual(offenders, {}, "use a design token (see design/README.md)")
+        self.assertEqual(offenders, {}, "use a design token (see ui/design/README.md)")
 
     def test_every_import_and_font_exists(self):
         for stylesheet in KIT.glob("*.css"):

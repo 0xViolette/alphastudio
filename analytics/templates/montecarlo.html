@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="midnight">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,15 +7,17 @@
 <style>$CSS</style>
 </head>
 <body>
-<main class="page">
+<header class="topbar">
+  <p class="wordmark"><strong>Sisyphus Research</strong><span>AlphaStudio</span></p>
+  <div class="topbar-end"><button id="theme-toggle" class="button icon quiet" type="button"></button></div>
+</header>
+<main class="page exported">
 <header class="page-header">
   <div>
-    <p class="eyebrow">AlphaStudio · Monte Carlo</p>
     <h1 id="mc-title"></h1>
     <p id="mc-subtitle"></p>
     <div id="mc-meta" class="chips"></div>
   </div>
-  <button id="theme-toggle" class="button" type="button"></button>
 </header>
 <noscript><p class="error">This report requires JavaScript to render its tables and charts.</p></noscript>
 
@@ -40,7 +42,7 @@
     <p class="hint">Whole-session circular blocks · 5–95% and 25–75% bands · historical path in amber</p>
   </div>
   <div class="panel-body">
-    <div id="chart-fan" class="chart chart-fan" aria-label="Simulated equity percentile fan chart"></div>
+    <div id="chart-fan"></div>
   </div>
 </section>
 
@@ -50,7 +52,7 @@
     <p class="hint">Session-end drawdown bands · thresholds at −10%, −20%, −30%</p>
   </div>
   <div class="panel-body">
-    <div id="chart-underwater" class="chart chart-underwater" aria-label="Simulated underwater percentile fan chart"></div>
+    <div id="chart-underwater"></div>
   </div>
 </section>
 
@@ -61,7 +63,7 @@
       <p class="hint">Share of paths per bin · Gaussian KDE · actual marker</p>
     </div>
     <div class="panel-body">
-      <div id="chart-cagr" class="chart chart-small" aria-label="CAGR distribution"></div>
+      <div id="chart-cagr"></div>
     </div>
   </section>
   <section class="panel">
@@ -70,7 +72,7 @@
       <p class="hint">Bar-level mark-to-market · thresholds highlight 10% and 20% tails</p>
     </div>
     <div class="panel-body">
-      <div id="chart-maxdd" class="chart chart-small" aria-label="Maximum drawdown distribution"></div>
+      <div id="chart-maxdd"></div>
     </div>
   </section>
 </div>
@@ -82,7 +84,7 @@
       <p class="hint">1,500 sampled paths · x: max drawdown · y: CAGR · amber: historical path</p>
     </div>
     <div class="panel-body">
-      <div id="chart-scatter" class="chart chart-scatter" aria-label="Risk-return scatter plot"></div>
+      <div id="chart-scatter"></div>
     </div>
   </section>
   <section class="panel">
@@ -106,19 +108,19 @@
     <div class="grid-4">
       <div>
         <h3 class="mini-title">Sharpe</h3>
-        <div id="chart-sharpe" class="chart chart-mini" aria-label="Sharpe distribution"></div>
+        <div id="chart-sharpe"></div>
       </div>
       <div>
         <h3 class="mini-title">Sortino</h3>
-        <div id="chart-sortino" class="chart chart-mini" aria-label="Sortino distribution"></div>
+        <div id="chart-sortino"></div>
       </div>
       <div>
         <h3 class="mini-title">Calmar</h3>
-        <div id="chart-calmar" class="chart chart-mini" aria-label="Calmar distribution"></div>
+        <div id="chart-calmar"></div>
       </div>
       <div>
         <h3 class="mini-title">Annualized volatility</h3>
-        <div id="chart-vol" class="chart chart-mini" aria-label="Volatility distribution"></div>
+        <div id="chart-vol"></div>
       </div>
     </div>
   </div>
@@ -133,16 +135,16 @@
     <div class="grid-2">
       <div>
         <h3 class="mini-title">CAGR</h3>
-        <div id="chart-sens-cagr" class="chart chart-sensitivity" aria-label="CAGR block-length sensitivity"></div>
+        <div id="chart-sens-cagr"></div>
       </div>
       <div>
         <h3 class="mini-title">Max drawdown</h3>
-        <div id="chart-sens-dd" class="chart chart-sensitivity" aria-label="Drawdown block-length sensitivity"></div>
+        <div id="chart-sens-dd"></div>
       </div>
     </div>
     <div class="table-scroll"><table id="table-bar-sensitivity"></table></div>
     <div class="panel-head sub-head">
-      <h2>Daily cross-checks</h2>
+      <h3>Daily cross-checks</h3>
       <p class="hint">Daily-close basis: circular blocks and a stationary bootstrap</p>
     </div>
     <div class="table-scroll"><table id="table-daily-sensitivity"></table></div>
@@ -156,7 +158,7 @@
       <p class="hint">Daily returns and squared returns · dashed lines are ±1.96/√n</p>
     </div>
     <div class="panel-body">
-      <div id="chart-acf" class="chart chart-small" aria-label="Autocorrelation diagnostic"></div>
+      <div id="chart-acf"></div>
     </div>
   </section>
   <section class="panel">
@@ -227,7 +229,7 @@
 </section>
 
 <footer>
-  <span>Block-bootstrap Monte Carlo · AlphaStudio analytics</span>
+  <span>Sisyphus Research. Block-bootstrap Monte Carlo from AlphaStudio.</span>
   <span>Charts: TradingView Lightweight Charts™ (Apache-2.0)</span>
 </footer>
 </main>

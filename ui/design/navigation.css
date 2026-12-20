@@ -1,0 +1,17 @@
+/* Links of which one is chosen, its lift sliding to the next: the top bar's sections, a page's tabs, the
+   strategies and a report's sections. The tabs and a report's sections are glass and stay beneath the top bar
+   as the page scrolls, side by side where there is room. */
+.sections, .strategies, .tabs, .section-nav { position: relative; display: flex; align-self: flex-start; max-width: 100%; padding: 3px; overflow-x: auto; border-radius: var(--capsule); scrollbar-width: none; anchor-scope: --chosen; }
+.sections, .strategies { background: var(--raised); }
+.tabs, .section-nav { position: sticky; top: 76px; z-index: 4; }
+.tab, .section-nav a { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 var(--s4); border-radius: var(--capsule); color: var(--text); font-size: 13px; font-weight: 500; white-space: nowrap; }
+.section-nav a { padding: 0 var(--s3); }
+.tab small { color: var(--muted); font-size: 12px; }
+:is(.tab, .section-nav a):is(:hover, [aria-current]) { color: var(--strong); }
+:is(.tab, .section-nav a)[aria-current] { font-weight: 600; }
+@media (min-width: 1100px) {
+  .section-nav { align-self: flex-end; margin-top: calc(-38px - var(--s6)); }
+}
+@media (max-width: 1099px) {
+  .section-nav { position: relative; top: 0; }
+}

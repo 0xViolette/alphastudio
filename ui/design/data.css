@@ -1,0 +1,97 @@
+/* Tables, figures, status marks, badges, insights, ladders and skeletons. */
+/* A table in a sideways scroller never wraps a value (a header may): it scrolls instead. */
+.table-scroll { overflow-x: auto; }
+.table-scroll td { white-space: nowrap; }
+.table-scroll td.breaks { white-space: normal; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 9px var(--s3); text-align: left; border-bottom: 1px solid var(--border); }
+th:first-child, td:first-child { padding-left: 0; }
+th:last-child, td:last-child { padding-right: 0; }
+thead th { padding-top: 0; font-size: 13px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+td.num, th.num { text-align: right; }
+tr.sub th { padding-left: var(--s4); color: var(--muted); }
+.stats th { font-weight: 400; color: var(--muted); }
+.stats td { font-weight: 500; }
+@media (min-width: 641px) { .stats td { white-space: nowrap; } }
+.stats td.num { overflow-wrap: anywhere; white-space: normal; }
+.stats td.note { width: 34%; font-size: 13px; font-weight: 400; color: var(--muted); white-space: normal; }
+td.best { background: color-mix(in srgb, var(--positive) 12%, transparent); font-weight: 600; }
+th.sortable button { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+th.sortable button:hover { color: var(--strong); }
+tr.clickable { cursor: pointer; }
+tr.clickable:hover > * { background: var(--raised); }
+
+/* Chips: short facts in a row, a label and its value. */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; gap: var(--s1); padding: 2px 9px; border-radius: var(--capsule); background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); font-size: 12px; color: var(--muted); white-space: nowrap; }
+.chip :is(strong, b) { color: var(--strong); font-weight: 600; }
+.chip .positive { color: var(--positive); }
+.chip .negative { color: var(--negative); }
+.chip:has(.negative) { box-shadow: inset 0 0 0 1.5px var(--negative); }
+
+/* Years by months: each month a tile, shaded by its size. */
+table.monthly { border-collapse: separate; border-spacing: 3px; }
+.monthly th, .monthly td { padding: 7px var(--s2); border: 0; }
+.monthly td { border-radius: 6px; color: var(--strong); }
+.monthly tbody th { padding-left: 0; color: var(--muted); font-weight: 500; text-align: left; }
+.monthly tbody td:last-child { font-weight: 600; }
+.heat-positive { background: color-mix(in srgb, var(--positive) var(--heat), transparent); }
+.heat-negative { background: color-mix(in srgb, var(--negative) var(--heat), transparent); }
+
+/* Figures share one responsive strip, with internal hairlines rather than separate floating cards. */
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0; overflow: hidden; }
+/* each figure's hairlines, less those that would fall on the strip's own edge */
+.card { display: flex; flex-direction: column; min-width: 0; margin: 0 -1px -1px 0; padding: var(--s4) var(--s6); border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.card-label { font-size: 12px; color: var(--muted); }
+.card-value { margin-top: var(--s1); color: var(--strong); font-family: var(--mono); font-size: 21px; font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.card-value.positive { color: var(--positive); }
+.card-value.negative { color: var(--negative); }
+.card-value.warn { color: var(--warning); }
+.card-note { margin-top: 2px; font-size: 12px; color: var(--muted); }
+.cards.lead { grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 0; }
+.cards.lead > .card { grid-column: span 4; }
+.cards.lead > .card:nth-child(-n + 4) { grid-column: span 5; }
+.cards.lead > .card:nth-child(-n + 4) .card-value { font-size: 30px; letter-spacing: -0.015em; }
+@media (max-width: 900px) {
+  .cards.lead { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; }
+  .cards.lead > .card, .cards.lead > .card:nth-child(-n + 4) { grid-column: auto; }
+  .cards.lead > .card:nth-child(-n + 4) .card-value { font-size: 24px; }
+}
+@media (max-width: 600px) {
+  .cards, .cards.lead { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .card { padding: var(--s3) var(--s4); }
+}
+
+.status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+.status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+.status.running::before, .status.queued::before { background: var(--warning); animation: pulse 1.2s ease-in-out infinite; }
+.status.done::before { background: var(--positive); }
+.status.failed::before { background: var(--negative); }
+@keyframes pulse { 50% { opacity: 0.3; } }
+
+.skeleton { border-radius: var(--radius-small); background: linear-gradient(90deg, var(--raised), transparent, var(--raised)); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+.skeleton.small { height: 72px; }
+.skeleton.medium { height: 180px; }
+.skeleton.large { height: 300px; }
+
+.badge { display: inline-block; padding: 2px 10px; border-radius: var(--capsule); background: var(--raised); color: var(--muted); font-size: 11px; font-weight: 600; }
+.badge.positive { color: var(--positive); }
+.badge.negative { color: var(--negative); }
+.badge.warn { color: var(--warning); }
+.badge.neutral { color: var(--muted); }
+.run-state { padding: 3px 10px; border-radius: var(--capsule); background: var(--raised); color: var(--strong); }
+.run-state::before { width: 5px; height: 5px; }
+.feed-state { color: var(--muted); font-size: 12px; }
+.insight { padding: 2px 0 2px var(--s4); border-left: 2px solid var(--border); }
+.insight.positive { border-color: var(--positive); }
+.insight.negative { border-color: var(--negative); }
+.insight.warn { border-color: var(--warning); }
+.insight h3 { color: var(--strong); font-size: 14px; }
+.insight p { margin-top: var(--s1); font-size: 13px; color: var(--muted); }
+.ladder { display: grid; grid-template-columns: 1fr auto; gap: var(--s1) var(--s3); font-size: 13px; }
+.ladder-bar { grid-column: 1 / -1; height: 4px; margin-bottom: var(--s1); border-radius: 2px; background: var(--raised); }
+.ladder-bar i { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
+.ladder-bar i.positive { background: var(--positive); }
+.ladder-bar i.negative { background: var(--negative); }
+.ladder-bar i.warn { background: var(--warning); }

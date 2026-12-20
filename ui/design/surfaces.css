@@ -1,0 +1,65 @@
+/* Two materials. Panels hold content and are clear: only the page's still, soft light lies behind them, so
+   they need no blur. Glass floats over them and holds controls: the bars, the tabs, the chart's readout,
+   menus, the palette, drawers and toasts. It is frosted, so what passes beneath shows through it blurred;
+   menus and dialogs, which hold words over words, are thicker. */
+.panel, .cards, .chapters > .report-section, .hero, .compare-legend { border-radius: var(--radius); background: var(--surface); box-shadow: inset 0 0 0 1px var(--edge); }
+.chapters > .report-section, .hero { padding: var(--s8); }
+.topbar, .tabs, .section-nav, .selection, .statusline, .drawer, .palette, .toast, .menu, .readout, .glass { background: var(--glass); box-shadow: var(--rim), var(--shadow); backdrop-filter: var(--frost); }
+.drawer, .palette, .toast, .menu { border: 0; border-radius: var(--radius); background: var(--glass-thick); }
+.readout { box-shadow: var(--rim); }
+.glass { border-radius: var(--radius); }
+.chapters > .report-section :is(.panel, .cards), .panel .panel { border: 1px solid var(--border); border-radius: calc(var(--radius) - 6px); background: none; box-shadow: none; }
+
+/* Panels */
+.panel { min-width: 0; }
+.panel-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s1) var(--s4); padding: 20px 20px 0; }
+.panel-head > :is(h2, h3, h4) { color: var(--strong); font-size: 16px; font-weight: 600; }
+.panel-head .hint { font-size: 12px; color: var(--muted); }
+.panel-head > .row { flex: none; }
+.panel-body { padding: 20px; }
+details.panel > summary { justify-content: flex-start; padding: var(--s4) 20px; list-style: none; cursor: pointer; }
+details.panel > summary::-webkit-details-marker { display: none; }
+details.panel > summary::after { content: ""; align-self: center; width: 7px; height: 7px; margin: -3px 0 0 auto; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(45deg); transition: transform 0.15s; }
+details.panel[open] > summary::after { margin-top: 3px; transform: rotate(225deg); }
+details.panel > summary:hover::after { border-color: var(--strong); }
+details.panel > .panel-body { padding: 0 20px 20px; }
+.folds { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr)); gap: var(--s4); align-items: start; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr)); gap: var(--s6); align-items: start; }
+.grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: var(--s6); }
+
+/* Overlays. The slide-over drawer and the command palette are modal <dialog>s: the browser keeps focus
+   in them, closes them on Escape and hands focus back; their backdrop dims and blurs the page. */
+dialog { max-width: none; max-height: none; padding: 0; color: inherit; }
+dialog::backdrop { background: color-mix(in srgb, var(--bg) 40%, transparent); backdrop-filter: blur(6px); animation: fade 0.15s ease-out; }
+.drawer { inset: var(--s3) var(--s3) var(--s3) auto; width: min(580px, calc(100vw - 24px)); height: auto; margin: 0; animation: slide 0.3s var(--ease); }
+.drawer[open] { display: flex; flex-direction: column; }
+.drawer-head { display: flex; align-items: center; justify-content: space-between; padding: var(--s6) var(--s6) 0; }
+.drawer-form { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.drawer-body { flex: 1; overflow: auto; padding: var(--s6); }
+.drawer-foot { display: flex; align-items: center; gap: var(--s3); padding: var(--s4) var(--s6); border-top: 1px solid var(--border); }
+.drawer-foot p { flex: 1; color: var(--muted); }
+@keyframes slide { from { transform: translateX(24px); opacity: 0; } }
+@keyframes swell { from { transform: scale(0.97); opacity: 0; } }
+@keyframes fade { from { opacity: 0; } }
+
+.palette { inset: 14vh 0 auto; width: min(600px, calc(100vw - 32px)); margin: 0 auto; animation: swell 0.22s var(--ease); }
+.palette input { width: 100%; height: 56px; padding: 0 var(--s6); border: 0; border-bottom: 1px solid var(--border); background: transparent; font-size: 16px; outline: none; }
+.palette ul { max-height: 50vh; overflow: auto; margin: 0; padding: var(--s2); list-style: none; }
+.palette li { display: flex; justify-content: space-between; gap: var(--s3); padding: var(--s2) var(--s4); border-radius: var(--radius-small); cursor: pointer; }
+.palette li[aria-selected="true"] { background: var(--raised); color: var(--strong); }
+.palette li span:last-child { color: var(--muted); font-size: 13px; }
+
+/* A menu: a popover list under the control that opens it. */
+.menu { width: 440px; max-width: calc(100vw - 24px); max-height: min(480px, 70vh); margin: 0; padding: var(--s2); overflow: auto; color: inherit; transform-origin: top left; animation: swell 0.22s var(--ease); }
+.menu input { width: 100%; height: 36px; margin-bottom: var(--s2); padding: 0 var(--s3); border: 0; border-bottom: 1px solid var(--border); background: transparent; outline: none; }
+.menu ul { margin: 0; padding: 0; list-style: none; }
+.menu h3 { padding: var(--s3) var(--s3) var(--s1); font-size: 12px; }
+.menu a { display: flex; justify-content: space-between; white-space: nowrap; gap: var(--s3); padding: 7px var(--s3); border-radius: var(--radius-small); }
+.menu a:hover, .menu a:focus-visible { background: var(--raised); color: var(--strong); outline: none; }
+.menu a span:last-child { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.menu-empty { padding: var(--s2) var(--s3); color: var(--muted); }
+
+.toasts { position: fixed; right: var(--s4); bottom: 64px; z-index: 12; display: flex; flex-direction: column; gap: var(--s2); }
+.toast { display: flex; align-items: center; gap: var(--s2); padding: var(--s3) var(--s4); animation: slide 0.3s var(--ease); }
+.toast::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--positive); }
+.toast.negative::before { background: var(--negative); }

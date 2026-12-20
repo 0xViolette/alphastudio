@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="midnight">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,17 +7,19 @@
 <style>$CSS</style>
 </head>
 <body>
-<main class="page">
+<header class="topbar">
+  <p class="wordmark"><strong>Sisyphus Research</strong><span>AlphaStudio</span></p>
+  <div class="topbar-end"><button id="theme-toggle" class="button icon quiet" type="button"></button></div>
+</header>
+<main class="page exported">
 <header class="page-header">
   <div>
-    <p class="eyebrow">AlphaStudio analytics</p>
     <h1 id="report-title"></h1>
     <p id="report-subtitle"></p>
   </div>
-  <button id="theme-toggle" class="button" type="button"></button>
 </header>
 <noscript><p class="error">This report requires JavaScript to render its tables and charts.</p></noscript>
-<div id="report" class="stack"></div>
+<div id="report" class="stack loose"></div>
 </main>
 <script id="report-data" type="application/json">$REPORT_DATA</script>
 <script id="chart-data" type="application/json">$CHART_DATA</script>

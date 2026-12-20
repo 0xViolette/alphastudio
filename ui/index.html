@@ -3,7 +3,15 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>AlphaStudio analytics</title>
+    <title>Sisyphus Research · AlphaStudio</title>
+    <script>
+      // The theme and palette chosen (src/theme.ts keeps them), before the first paint, so it never shows another.
+      try {
+        const root = document.documentElement, theme = localStorage.getItem("theme");
+        root.dataset.theme = theme === "light" || theme === "dark" ? theme : matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+        root.dataset.palette = localStorage.getItem("palette") || "blue-hour";
+      } catch {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

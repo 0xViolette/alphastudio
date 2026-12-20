@@ -27,21 +27,21 @@ export function el(tag, className = "", text) {
   return node;
 }
 
-/** A glass panel: a titled head with an optional hint, and a body for content. */
-export function panel(title, { hint, id } = {}) {
+/** A panel: a titled head with an optional hint, semantic heading level, and a body for content. */
+export function panel(title, { hint, id, level = 2 } = {}) {
   const section = el("section", "panel");
   if (id) section.id = id;
   const head = el("div", "panel-head");
-  head.append(el("h2", "", title));
+  head.append(el(`h${level}`, "", title));
   if (hint) head.append(el("span", "hint", hint));
   const body = el("div", "panel-body");
   section.append(head, body);
   return { section, body };
 }
 
-/** Summary cards from rows of {label, value, note, sign}. */
-export function cards(rows) {
-  const grid = el("div", "cards");
+/** Summary figures from rows of {label, value, note, sign}; `lead` sets the first four large. */
+export function cards(rows, { lead = false } = {}) {
+  const grid = el("div", lead ? "cards lead" : "cards");
   for (const row of rows) {
     const card = el("div", "card");
     card.append(el("span", "card-label", row.label), el("span", `card-value ${tone(row.sign)}`, row.value), el("span", "card-note", row.note));
@@ -63,9 +63,15 @@ export function stats(rows) {
   return table;
 }
 
+/** Lets the keyboard scroll [element] sideways: a tab stop, but only while its content is wider than it. */
+export function scrollable(element) {
+  new ResizeObserver(() => (element.tabIndex = element.scrollWidth > element.clientWidth ? 0 : -1)).observe(element);
+  return element;
+}
+
 /** A table of preformatted cells; `align` marks right-aligned (numeric) columns. */
 export function dataTable(headers, rows, align = []) {
-  const wrap = el("div", "table-scroll");
+  const wrap = scrollable(el("div", "table-scroll"));
   const table = el("table");
   const head = el("tr");
   headers.forEach((header, i) => head.append(el("th", align[i] ? "num" : "", header)));
@@ -87,8 +93,8 @@ export function monthlyGrid(data, points = false) {
   const values = new Map(data.values.map(item => [`${item.year}-${item.month}`, item.value]));
   const largest = Math.max(...data.values.map(item => Math.abs(item.value)), 1e-9);
   const text = value => (points ? value.toFixed(2) : percent(value));
-  const wrap = el("div", "table-scroll");
-  const table = el("table");
+  const wrap = scrollable(el("div", "table-scroll"));
+  const table = el("table", "monthly");
   const head = el("tr");
   head.append(el("th", "", "Year"), ...MONTHS.map(month => el("th", "num", month)), el("th", "num", "Total"));
   const thead = el("thead");
@@ -142,4 +148,68 @@ export function distribution(bins, label) {
     svg("text", { x: 785, y: 248, fill: "currentColor", "font-size": 12, "text-anchor": "end" }, percent(high)),
   );
   return plot;
+}
+
+// Icons from Lucide (lucide-static 1.91.0, ISC licence in LICENSE-Lucide.txt), each its shapes on a
+// 24 × 24 grid, stroked in the text colour (svg.icon in controls.css).
+const ICONS = {
+  sun: [
+    ["circle", { cx: 12, cy: 12, r: 4 }],
+    ...["M12 2v2", "M12 20v2", "m4.93 4.93 1.41 1.41", "m17.66 17.66 1.41 1.41", "M2 12h2", "M20 12h2", "m6.34 17.66-1.41 1.41", "m19.07 4.93-1.41 1.41"].map(d => ["path", { d }]),
+  ],
+  moon: [["path", { d: "M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" }]],
+  plus: [["path", { d: "M5 12h14" }], ["path", { d: "M12 5v14" }]],
+  search: [["circle", { cx: 11, cy: 11, r: 8 }], ["path", { d: "m21 21-4.34-4.34" }]],
+  palette: [
+    ["path", { d: "M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z" }],
+    ...[[13.5, 6.5], [17.5, 10.5], [6.5, 12.5], [8.5, 7.5]].map(([cx, cy]) => ["circle", { cx, cy, r: 0.5, fill: "currentColor" }]),
+  ],
+  "chevron-down": [["path", { d: "m6 9 6 6 6-6" }]],
+};
+const shapes = name => ICONS[name].map(([tag, attributes]) => svg(tag, attributes));
+
+/** One of the ICONS, hidden from screen readers: the button holding it carries the words. */
+export function icon(name) {
+  const node = svg("svg", { class: "icon", viewBox: "0 0 24 24", "aria-hidden": "true" });
+  node.append(...shapes(name));
+  return node;
+}
+
+/**
+ * The theme switch's icon: a moon in the dark theme, a sun in the light one. It holds both, and CSS shows
+ * the one for the page's data-theme (.theme-icon in controls.css), so it never needs redrawing.
+ */
+export function themeIcon() {
+  const node = svg("svg", { class: "icon theme-icon", viewBox: "0 0 24 24", "aria-hidden": "true" });
+  for (const name of ["sun", "moon"]) {
+    const group = svg("g", { class: name });
+    group.append(...shapes(name));
+    node.append(group);
+  }
+  return node;
+}
+
+/**
+ * The page's theme, dark or light: the computer's appearance setting until [button] picks the other,
+ * remembered per browser (the analytics app keeps the same "theme" key). [redraw] runs after every
+ * change, for charts that read the tokens when drawn.
+ */
+export function themeSwitch(button, redraw) {
+  const root = document.documentElement;
+  const system = matchMedia("(prefers-color-scheme: light)");
+  const chosen = () => ["dark", "light"].find(theme => theme === localStorage.getItem("theme"));
+  const current = () => chosen() ?? (system.matches ? "light" : "dark");
+  const show = () => {
+    root.dataset.theme = current();
+    button.title = `Switch to ${current() === "dark" ? "light" : "dark"} theme`;
+    button.setAttribute("aria-label", button.title);
+    redraw();
+  };
+  button.replaceChildren(themeIcon());
+  button.addEventListener("click", () => {
+    localStorage.setItem("theme", current() === "dark" ? "light" : "dark");
+    show();
+  });
+  system.addEventListener("change", () => chosen() || show());
+  show();
 }
