@@ -1,19 +1,21 @@
-import { createMemo, createSignal, For, onSettled } from "solid-js";
-import { commands, type Command } from "./commands";
+import { createMemo, createSignal, For } from "solid-js";
+import { useCommands, type Command } from "./commands";
 import { setPaletteOpen } from "./state";
+import { Modal } from "./ui";
 
 // ⌘K: type to filter, ↑/↓ to choose, Enter to run.
 export function Palette() {
-  let input!: HTMLInputElement;
+  let dialog!: HTMLDialogElement;
   const [query, setQuery] = createSignal("");
   const [selected, setSelected] = createSignal(0);
+  const { commands } = useCommands();
   const matches = createMemo(() => {
     const words = query().toLowerCase().split(/\s+/).filter(Boolean);
     return commands().filter(command => words.every(word => command.label.toLowerCase().includes(word)));
   });
   const run = (command: Command | undefined) => {
     if (!command) return;
-    setPaletteOpen(false);
+    dialog.close();
     command.run();
   };
   const onKey = (event: KeyboardEvent) => {
@@ -26,15 +28,11 @@ export function Palette() {
       run(matches()[selected()]);
     }
   };
-  onSettled(() => input.focus());
 
   return (
-    <>
-      <div class="scrim" onClick={() => setPaletteOpen(false)} />
-      <div class="palette" role="dialog" aria-label="Commands">
+    <Modal class="palette" label="Commands" ref={element => (dialog = element)} onClose={() => setPaletteOpen(false)}>
         <input
-          ref={input}
-          placeholder="Search backtests and commands"
+          placeholder="Search runs, backtests and commands…"
           value={query()}
           onInput={event => {
             setQuery(event.currentTarget.value);
@@ -44,11 +42,14 @@ export function Palette() {
           role="combobox"
           aria-expanded="true"
           aria-controls="palette-list"
+          aria-autocomplete="list"
+          aria-activedescendant={matches().length ? `command-${selected()}` : undefined}
         />
-        <ul id="palette-list" role="listbox">
+        <ul id="palette-list" role="listbox" aria-label="Commands">
           <For each={matches()} fallback={<li class="muted">Nothing matches.</li>}>
             {(command, i) => (
               <li
+                id={`command-${i()}`}
                 role="option"
                 aria-selected={i() === selected() ? "true" : "false"}
                 onMouseMove={() => setSelected(i())}
@@ -60,7 +61,6 @@ export function Palette() {
             )}
           </For>
         </ul>
-      </div>
-    </>
+    </Modal>
   );
 }

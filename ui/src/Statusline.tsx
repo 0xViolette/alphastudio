@@ -1,22 +1,11 @@
 import { Show } from "solid-js";
-import { backtests, find, isActive, now, title } from "./backtests";
+import { backtests, isActive, now, title } from "./backtests";
 import { elapsed } from "./format";
-import { route, TABS } from "./route";
-import { cursor, setPaletteOpen } from "./state";
-import { cycleTheme, themeLabel } from "./theme";
+import { glass } from "./glass";
+import { cursor } from "./state";
 
-// The editor-style bar along the bottom: where you are, what the pointer is
-// on, and what is running.
+// A capsule over the page's foot while there is something to say: what the pointer is on in Debug, and the jobs running.
 export function Statusline() {
-  const mode = () => {
-    const current = route();
-    if (current.view === "backtest") return TABS.find(item => item.tab === current.tab)!.label;
-    return current.view === "compare" ? "Compare" : "Backtests";
-  };
-  const open = () => {
-    const current = route();
-    return current.view === "backtest" ? find(current.id) : undefined;
-  };
   // The job that is running now, then how many more wait behind it.
   const jobs = () => {
     const active = backtests().flatMap(backtest =>
@@ -31,20 +20,15 @@ export function Statusline() {
   };
 
   return (
-    <footer class="statusline">
-      <span class="mode">{mode()}</span>
-      <Show when={open()}>{backtest => <span>{title(backtest())}</span>}</Show>
-      <span class="num">{cursor()}</span>
-      <span class="spacer" />
-      <Show when={jobs()}>
-        <span class="status running">{jobs()}</span>
-      </Show>
-      <button type="button" onClick={() => setPaletteOpen(true)}>
-        <kbd>⌘K</kbd> Commands
-      </button>
-      <button type="button" title="Next theme (T)" onClick={cycleTheme}>
-        {themeLabel()}
-      </button>
-    </footer>
+    <Show when={cursor() || jobs()}>
+      <footer ref={glass} class="statusline">
+        <Show when={cursor()}>
+          <span>{cursor()}</span>
+        </Show>
+        <Show when={jobs()}>
+          <span class="status running">{jobs()}</span>
+        </Show>
+      </footer>
+    </Show>
   );
 }

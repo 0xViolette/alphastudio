@@ -1,6 +1,6 @@
 import type { Fill, Series, Trade, WorkingOrder } from "./api";
 
-// Column files (protocol/results.md): named float64 columns plus JSON
+// Column files (docs/protocol/results.md): named float64 columns plus JSON
 // metadata. Columns are views into the fetched buffer, with no parsing or
 // copying. Float64Array uses the platform's byte order, little-endian on
 // every machine this runs on, which is the file's order.

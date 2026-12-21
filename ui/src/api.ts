@@ -36,7 +36,7 @@ export type Meta = {
   symbols: string[];
   ohlc: Record<string, string[]>;
   strategies: string[];
-  costs: { futures: Record<string, CostMeta>; spot: CostMeta; synthetic: CostMeta; extra: CostMeta };
+  costs: { futures: Record<string, CostMeta>; spot: CostMeta; synthetic: CostMeta; "spot-1m": CostMeta };
 };
 
 export type Monthly = { values: { year: number; month: number; value: number }[]; annual: { year: number; value: number }[] };
@@ -133,7 +133,7 @@ export const api = {
   startMonteCarlo: (id: string, config: Config) => call<Backtest>("POST", `backtests/${id}/montecarlo`, config),
 };
 
-// The Monte Carlo payload (analytics/mc_report.py build_payload). Values are
+// The Monte Carlo payload (analytics/montecarlo_report.py build_payload). Values are
 // percentages unless noted; null where a statistic is undefined.
 type Tone = "positive" | "negative" | "warn" | "neutral";
 type Spread = { p5: number; p50: number; p95: number };

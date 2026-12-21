@@ -1,11 +1,16 @@
+import { useNavigate } from "@solidjs/router";
 import { createMemo, createSignal, Errored, For, Loading, Match, Show, Switch, untrack } from "solid-js";
+import { icon } from "../design/components.js";
 import { api, type Backtest } from "./api";
-import { backtests, describe, find, reload, title } from "./backtests";
+import { backtests, describe, find, identity, reload, title } from "./backtests";
+import { runTimestamp } from "./format";
 import { Debug } from "./debug/Debug";
 import { JobState } from "./JobState";
 import { MonteCarlo } from "./montecarlo/MonteCarlo";
 import { Report } from "./report/Report";
-import { go, href, TABS, type Tab } from "./route";
+import { Crumbs } from "./Crumbs";
+import { glass, thickGlass } from "./glass";
+import { href, TABS, type Tab } from "./route";
 import { setDrawer } from "./state";
 import { Trades } from "./trades/Trades";
 
@@ -17,19 +22,20 @@ export function BacktestView(props: { id: string; tab: Tab; bar?: number }) {
       {_id => (
         <Show when={backtest()} fallback={<p class="empty">{backtests().length ? "This backtest was deleted." : "Loading…"}</p>}>
           {backtest => (
-            <div class="page">
+            <div class={["page", { wide: props.tab === "debug" }]}>
               <Header backtest={backtest()} />
-              <nav class="tabs" role="tablist">
+              <nav ref={glass} class="tabs" aria-label="Views">
                 <For each={TABS}>
                   {(item, i) => (
-                    <a class="tab" role="tab" aria-selected={props.tab === item.tab ? "true" : "false"} href={href.backtest(props.id, item.tab)}>
+                    <a class="tab" aria-current={props.tab === item.tab ? "page" : undefined} title={`${item.label} (${i() + 1})`} href={href.backtest(props.id, item.tab)}>
                       {item.label}
-                      <kbd>{i() + 1}</kbd>
                     </a>
                   )}
                 </For>
               </nav>
-              <Body backtest={backtest()} tab={props.tab} bar={props.bar} />
+              <div class="view-body">
+                <Body backtest={backtest()} tab={props.tab} bar={props.bar} />
+              </div>
             </div>
           )}
         </Show>
@@ -88,16 +94,19 @@ function Body(props: { backtest: Backtest; tab: Tab; bar?: number }) {
 }
 
 function Header(props: { backtest: Backtest }) {
+  const navigate = useNavigate();
+  let exportMenu!: HTMLDivElement;
+  const exportId = `export-${props.backtest.id}`;
   const [error, setError] = createSignal("");
   const save = async (field: "label" | "note", value: string) => {
     await api.update(props.backtest.id, { [field]: value });
     await reload();
   };
   const remove = async () => {
-    if (!confirm(`Delete ${title(props.backtest)}? Its saved results go too.`)) return;
+    if (!confirm(`Delete ${identity(props.backtest)}? Its saved results go too.`)) return;
     try {
       await api.remove(props.backtest.id);
-      go("#/");
+      navigate(href.backtests(String(props.backtest.config.strategy)));
       await reload();
     } catch (failure) {
       setError((failure as Error).message);
@@ -107,28 +116,40 @@ function Header(props: { backtest: Backtest }) {
   return (
     <header class="header">
       <div class="header-title">
-        <InlineEdit class="title-input" label="Name" placeholder={String(props.backtest.config.strategy)} value={props.backtest.label} onCommit={value => save("label", value)} />
-        <p class="muted">
-          {describe(props.backtest.config)}. Run {props.backtest.created.replace("T", " at ")}.
-        </p>
-        <InlineEdit class="note-input" label="Note" placeholder="Add a note" value={props.backtest.note} onCommit={value => save("note", value)} />
+        <Crumbs strategy={String(props.backtest.config.strategy)} stamp={runTimestamp(props.backtest.created)} />
+        <h1 aria-label={identity(props.backtest)}>
+            <InlineEdit class="title-input" label="Name" placeholder={String(props.backtest.config.strategy)} value={props.backtest.label} onCommit={value => save("label", value)} />
+        </h1>
+        <p class="muted">{describe(props.backtest.config)}.</p>
+        <InlineEdit class="note-input" label="Note" placeholder="Add a note…" value={props.backtest.note} onCommit={value => save("note", value)} />
       </div>
-      <div class="row">
+      <div class="row header-actions">
         <Show when={error()}>
           <span class="error" role="alert">{error()}</span>
         </Show>
         <Show when={props.backtest.job.status === "done"}>
-          <a class="button" href={api.downloadUrl(props.backtest.id, "report.html")} download={`${title(props.backtest)}.html`}>
-            Export HTML
-          </a>
-          <a class="button" href={api.downloadUrl(props.backtest.id, "trades.csv")} download={`${title(props.backtest)} trades.csv`}>
-            Export trades CSV
-          </a>
+          <button class="button export-control" type="button" popovertarget={exportId}>
+            Export {icon("chevron-down")}
+          </button>
+          <div
+            ref={element => {
+              exportMenu = element;
+              thickGlass(element);
+            }}
+            id={exportId}
+            class="menu export-menu"
+            popover="auto"
+            aria-label="Export backtest"
+            onClick={event => (event.target as Element).closest("a") && exportMenu.hidePopover()}
+          >
+            <a href={api.downloadUrl(props.backtest.id, "report.html")} download={`${title(props.backtest)}.html`}>HTML report</a>
+            <a href={api.downloadUrl(props.backtest.id, "trades.csv")} download={`${title(props.backtest)} trades.csv`}>Trades CSV</a>
+          </div>
         </Show>
         <button class="button" type="button" onClick={() => setDrawer({ from: props.backtest.config })}>
           Re-run
         </button>
-        <button class="button danger" type="button" onClick={remove}>
+        <button class="button quiet danger delete-run" type="button" onClick={remove}>
           Delete
         </button>
       </div>
@@ -146,6 +167,7 @@ function InlineEdit(props: { class: string; label: string; placeholder: string; 
       aria-label={props.label}
       placeholder={props.placeholder}
       value={draft()}
+      size={Math.max(4, (draft() || props.placeholder).length + 1)}
       onInput={event => setDraft(event.currentTarget.value)}
       onChange={() => props.onCommit(draft())}
       onKeyDown={event => event.key === "Enter" && event.currentTarget.blur()}

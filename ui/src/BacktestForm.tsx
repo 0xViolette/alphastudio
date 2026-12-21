@@ -1,9 +1,11 @@
+import { useNavigate } from "@solidjs/router";
 import type { JSX } from "@solidjs/web";
 import { createMemo, createSignal, createStore, For, Loading, omit, onSettled, Show, untrack } from "solid-js";
 import { api, type Config, type CostMeta, type Meta } from "./api";
 import { describe, reload } from "./backtests";
-import { go, href } from "./route";
+import { href } from "./route";
 import { askNotificationPermission, setDrawer } from "./state";
+import { Modal } from "./ui";
 
 // Form values are strings; empty means "use the default".
 type Values = Record<string, string>;
@@ -13,25 +15,25 @@ const NUMBERS = ["roll_sessions_before", "lot_size", "initial_balance", "rf", "m
 // The New backtest slide-over; `from` prefills it to re-run a backtest.
 export function BacktestForm(props: { from?: Config }) {
   const meta = createMemo(() => api.meta());
+  const heading = props.from ? "Re-run backtest" : "New backtest";
+  let dialog!: HTMLDialogElement;
   return (
-    <>
-      <div class="scrim" onClick={() => setDrawer(null)} />
-      <aside class="drawer" role="dialog" aria-label="New backtest">
-        <div class="drawer-head">
-          <h1>{props.from ? "Re-run backtest" : "New backtest"}</h1>
-          <button class="button small" type="button" onClick={() => setDrawer(null)}>
-            Close
-          </button>
-        </div>
-        <Loading fallback={<div class="drawer-body"><div class="skeleton large" /></div>}>
-          <Form meta={meta()} config={props.from} />
-        </Loading>
-      </aside>
-    </>
+    <Modal class="drawer" label={heading} ref={element => (dialog = element)} onClose={() => setDrawer(null)}>
+      <div class="drawer-head">
+        <h1>{heading}</h1>
+        <button class="button small" type="button" onClick={() => dialog.close()}>
+          Close
+        </button>
+      </div>
+      <Loading fallback={<div class="drawer-body"><div class="skeleton large" /></div>}>
+        <Form meta={meta()} config={props.from} />
+      </Loading>
+    </Modal>
   );
 }
 
 function Form(props: { meta: Meta; config?: Config }) {
+  const navigate = useNavigate();
   let first!: HTMLSelectElement;
   // The starting values are a one-time copy: from here on the form owns them.
   const [values, setValues] = createStore<Values>(
@@ -49,11 +51,12 @@ function Form(props: { meta: Meta; config?: Config }) {
     setValues(draft => {
       draft[key] = event.currentTarget.value;
       if (key === "kind" || key === "symbol") draft.costs = "";
+      if (key === "kind") draft.ohlc = ""; // each scenario has its own price series
     });
   const costs = (): CostMeta =>
     values.kind === "futures"
       ? props.meta.costs.futures[values.symbol || "nifty"]
-      : props.meta.costs[values.kind as "spot" | "synthetic" | "extra"];
+      : props.meta.costs[values.kind as "spot" | "synthetic" | "spot-1m"];
   const preset = () => costs().presets.some(item => item.name === values.costs) ? values.costs : costs().default_preset;
   const lotSize = () => costs().presets.find(item => item.name === preset())?.lot_size ?? costs().lot_size;
   const knobs = () => costs().knobs.filter(knob => knob.applies_to.includes(preset()));
@@ -82,7 +85,7 @@ function Form(props: { meta: Meta; config?: Config }) {
       const backtest = await api.create(config());
       await reload();
       setDrawer(null);
-      go(href.backtest(backtest.id));
+      navigate(href.backtest(backtest.id));
     } catch (failure) {
       setError((failure as Error).message);
       setSubmitting(false);
