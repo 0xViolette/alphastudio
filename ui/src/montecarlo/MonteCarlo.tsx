@@ -70,15 +70,15 @@ function RunForm(props: { backtest: Backtest }) {
             {field("paths", "Paths")}
             {field("block", "Block length (sessions)")}
             {field("seed", "Random seed")}
-            <label class="field">
+            <div class="field">
               <span>Cross-checks</span>
-              <span class="form-actions">
+              <label class="check">
                 <input type="checkbox" checked={crossChecks()} onChange={event => setCrossChecks(event.currentTarget.checked)} />
                 block lengths and daily bootstrap
-              </span>
-            </label>
+              </label>
+            </div>
           </div>
-          <div class="form-actions">
+          <div class="row">
             <button class="button primary" type="submit" disabled={isActive(props.backtest.montecarlo)}>
               {props.backtest.montecarlo ? "Run again" : "Run Monte Carlo"}
             </button>

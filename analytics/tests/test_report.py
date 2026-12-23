@@ -19,7 +19,7 @@ from analytics.report import (
     write_trade_log,
 )
 
-from .fixtures import account_bars, engine_result
+from .fixtures import account_bars, backtest_of
 
 
 def report_result():
@@ -35,7 +35,7 @@ def report_result():
         cost_model="fixture costs",
     )
     return SimpleNamespace(
-        backtest=engine_result(bars, mark=[bar.close for bar in bars], wide=[1e9] * len(bars)),
+        backtest=backtest_of(bars, mark=[bar.close for bar in bars], wide=[1e9] * len(bars)),
         bars=bars,
         account=replay(bars, 10_000),
         performance=performance,

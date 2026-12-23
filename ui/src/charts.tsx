@@ -11,8 +11,8 @@ import {
 } from "lightweight-charts";
 import { createEffect, createSignal, For, Show, untrack } from "solid-js";
 import { dateTime } from "./format";
-import { chartOptions, seriesColor as kitSeriesColor, seriesToken as kitSeriesToken } from "../../design/charts.js";
-import { theme } from "./theme";
+import { chartOptions, numberFormat, seriesColor as kitSeriesColor, seriesToken as kitSeriesToken } from "../design/charts.js";
+import { look } from "./theme";
 
 type Reading = { title: string; color: string; value: string };
 
@@ -22,6 +22,11 @@ const RANGES = [
   { label: "1Y", days: 365 },
   { label: "All", days: 0 },
 ];
+
+// Safari has no idle callbacks: there a chart waits for the next task instead.
+const idle = "requestIdleCallback" in window;
+const whenIdle = (run: () => void) => (idle ? requestIdleCallback(run, { timeout: 1000 }) : window.setTimeout(run));
+const cancelIdle = (id: number) => (idle ? cancelIdleCallback(id) : window.clearTimeout(id));
 
 export function toggleFullscreen(element: HTMLElement) {
   if (document.fullscreenElement) void document.exitFullscreen();
@@ -50,28 +55,34 @@ export function Chart(props: {
   const [log, setLog] = createSignal(untrack(() => props.log ?? false));
 
   createEffect(
-    () => [theme(), props.build] as const,
+    () => [look(), props.build] as const,
     ([, build]) => {
-      const built = createChart(element, chartOptions());
-      build(built);
-      if (log()) built.priceScale("right", 0).applyOptions({ mode: PriceScaleMode.Logarithmic });
-      if (!props.latest) built.timeScale().fitContent();
-      if (!props.quiet) {
-        built.subscribeCrosshairMove(param => {
-          const list: Reading[] = [];
-          param.seriesData.forEach((data, series) => {
-            const options = series.options() as { title?: string; color?: string; lineColor?: string };
-            if (options.title && "value" in data) {
-              list.push({ title: options.title, color: options.color ?? options.lineColor ?? "", value: series.priceFormatter().format(data.value) });
-            }
+      let built: IChartApi | undefined;
+      const draw = () => {
+        built = createChart(element, chartOptions());
+        build(built);
+        if (log()) built.priceScale("right", 0).applyOptions({ mode: PriceScaleMode.Logarithmic });
+        if (!props.latest) built.timeScale().fitContent();
+        if (!props.quiet) {
+          built.subscribeCrosshairMove(param => {
+            const list: Reading[] = [];
+            param.seriesData.forEach((data, series) => {
+              const options = series.options() as { title?: string; color?: string; lineColor?: string };
+              if (options.title && "value" in data) {
+                list.push({ title: options.title, color: options.color ?? options.lineColor ?? "", value: series.priceFormatter().format(data.value) });
+              }
+            });
+            setTime(param.time === undefined ? "" : dateTime(param.time as number));
+            setReadings(param.time === undefined ? [] : list);
           });
-          setTime(param.time === undefined ? "" : dateTime(param.time as number));
-          setReadings(param.time === undefined ? [] : list);
-        });
-      }
-      chart = built;
+        }
+        chart = built;
+      };
+      // One in view is drawn at once, one further down when the page is next idle, so the first screen comes sooner.
+      const waiting = element.getBoundingClientRect().top < window.innerHeight ? (draw(), undefined) : whenIdle(draw);
       return () => {
-        built.remove();
+        if (waiting !== undefined) cancelIdle(waiting);
+        built?.remove();
         chart = undefined;
       };
     },
@@ -141,23 +152,36 @@ export function points(times: ArrayLike<number>, values: Values): (LineData | Wh
   });
 }
 
+// Only the points that have a value, for a chart whose candles hold every time: a line joins its points across a
+// missing one either way, and every point is an object the chart keeps.
+export function present(times: ArrayLike<number>, values: Values): LineData[] {
+  const out: LineData[] = [];
+  for (let i = 0; i < times.length; i++) {
+    const value = values[i];
+    if (value != null && !Number.isNaN(value)) out.push({ time: times[i] as Time, value });
+  }
+  return out;
+}
+
 export function addLine(
   chart: IChartApi,
   times: ArrayLike<number>,
   values: Values,
   options: DeepPartial<LineSeriesOptions>,
   pane = 0,
+  data = points,
 ) {
   const series = chart.addSeries(
     LineSeries,
     { lineWidth: 1, priceLineVisible: false, lastValueVisible: false, ...options },
     pane,
   );
-  series.setData(points(times, values));
+  series.setData(data(times, values));
   return series;
 }
 
-export const wholeFormat = { type: "price" as const, precision: 0, minMove: 1 };
+export const wholeFormat = numberFormat(0);
+export const priceFormat = numberFormat(2);
 
 export const percentFormat = { type: "custom" as const, formatter: (value: number) => `${value.toFixed(1)}%` };
 

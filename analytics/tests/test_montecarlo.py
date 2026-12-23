@@ -10,7 +10,7 @@ import numpy as np
 from analytics.backtest import Bar, Fill
 from analytics.costs import CostConfig
 from analytics.ledger import replay
-from analytics.mc_report import _cost_chips, build_payload, write_html
+from analytics.montecarlo_report import _cost_chips, build_payload, write_html
 from analytics.metrics import analyze
 from analytics.montecarlo import (
     MonteCarloConfig,

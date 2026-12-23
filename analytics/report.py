@@ -19,7 +19,7 @@ from .metrics import (
     Performance,
     benchmark_daily_returns,
     distribution_analysis,
-    eoy_comparison,
+    yearly_comparison,
     moments,
     rolling_analysis,
     worst_drawdowns,
@@ -92,7 +92,7 @@ def _extended_report(performance):
             for day in performance.days
         ],
         "rolling": rolling_analysis(performance),
-        "eoy": eoy_comparison(performance),
+        "eoy": yearly_comparison(performance),
         "worstDrawdowns": worst_drawdowns(performance),
         "distributions": distribution_analysis(performance),
         "logReturns": {
@@ -391,16 +391,16 @@ def _drawdown(equity, initial) -> np.ndarray:
     return np.where(peak != 0, (equity / np.where(peak != 0, peak, 1) - 1) * 100, 0.0)
 
 
-# The engine columns the UI reads; roll_gap is folded into the benchmark.
-ENGINE_COLUMNS = ("open", "high", "low", "close")
+# The backtest columns the UI reads; roll_gap is folded into the benchmark.
+BACKTEST_COLUMNS = ("open", "high", "low", "close")
 
 
 def series_columns(result) -> bytes:
-    """The UI's per-bar series as a column file (protocol/results.md): prices,
-    observations, fills and working orders from the engine, plus the account
+    """The UI's per-bar series as a column file (docs/protocol/results.md): prices,
+    observations, fills and working orders from the backtest, plus the account
     and the round trips."""
-    engine = result.backtest
-    ids = list(engine.ids)
+    backtest = result.backtest
+    ids = list(backtest.ids)
     index = {tag: i for i, tag in enumerate(ids)}
 
     def intern(tag: str) -> int:
@@ -417,9 +417,9 @@ def series_columns(result) -> bytes:
         return next((fill.tag for fill in bars[trade.entry_i].fills if fill.side == side), "")
 
     data = {
-        "time": engine.columns["time"] + IST_OFFSET,
-        **{name: engine.columns[name] for name in ENGINE_COLUMNS},
-        **{name: values for name, values in engine.columns.items() if name.startswith(("obs.", "fill.", "order."))},
+        "time": backtest.columns["time"] + IST_OFFSET,
+        **{name: backtest.columns[name] for name in BACKTEST_COLUMNS},
+        **{name: values for name, values in backtest.columns.items() if name.startswith(("obs.", "fill.", "order."))},
         "equity": np.asarray(result.account.equity),
         "drawdown": _drawdown(result.account.equity, result.performance.metrics["initial"]),
         "position": np.asarray(result.account.net_qty),

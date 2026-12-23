@@ -1,4 +1,4 @@
-"""Self-contained HTML pages built from the design kit (design/) and a template.
+"""Self-contained HTML pages built from the design kit (ui/design/) and a template.
 
 The kit is the only source of styling: its CSS is inlined with the fonts as
 data URIs, and its chart helpers are inlined ahead of the page's own script.
@@ -12,7 +12,7 @@ from pathlib import Path
 from string import Template
 
 PACKAGE = Path(__file__).parent
-KIT = PACKAGE.parent / "design"
+KIT = PACKAGE.parent / "ui" / "design"
 
 
 def json_script(data) -> str:
@@ -51,9 +51,11 @@ def kit_css() -> str:
 
 
 def kit_js() -> str:
-    """The kit's scripts as plain declarations (no ES module syntax)."""
-    scripts = (_read(KIT / name) for name in ("charts.js", "components.js"))
-    return "\n".join(re.sub(r"^export ", "", script, flags=re.MULTILINE) for script in scripts)
+    """The kit's scripts as plain declarations: one script, so their imports of
+    each other go, and so does `export`."""
+    scripts = (_read(KIT / name) for name in ("charts.js", "components.js", "montecarlo.js"))
+    plain = (re.sub(r'^import .* from "\./[^"]+";\n', "", script, flags=re.MULTILINE) for script in scripts)
+    return "\n".join(re.sub(r"^export ", "", script, flags=re.MULTILINE) for script in plain)
 
 
 def render_page(name: str, *, title: str, data: dict) -> str:

@@ -2,13 +2,15 @@ import { For, Show } from "solid-js";
 import type { McTable, MonteCarlo } from "../api";
 import { textTone } from "../format";
 import { Cards, DataTable, Panel, Stats } from "../ui";
-import { Autocorrelation, compact, FanChart, Histogram, pct1, RiskReturn, Sensitivity } from "./charts";
+import { autocorrelation, fanChart, histogram, lakhs, pct, riskReturn, sensitivity } from "../../design/montecarlo.js";
+import { McChart } from "./charts";
 
+const ratio = (value: number) => value.toFixed(2);
 const RISK_ADJUSTED = [
-  { key: "sharpe", title: "Sharpe", format: (value: number) => value.toFixed(2) },
-  { key: "sortino", title: "Sortino", format: (value: number) => value.toFixed(2) },
-  { key: "calmar", title: "Calmar", format: (value: number) => value.toFixed(2) },
-  { key: "vol", title: "Annualized volatility", format: pct1 },
+  { key: "sharpe", title: "Sharpe", format: ratio },
+  { key: "sortino", title: "Sortino", format: ratio },
+  { key: "calmar", title: "Calmar", format: ratio },
+  { key: "vol", title: "Annualized volatility", format: pct },
 ];
 
 const sign = (tone: string) => (tone === "positive" ? 1 : tone === "negative" ? -1 : null);
@@ -50,28 +52,42 @@ export function McReport(props: { mc: MonteCarlo }) {
           </div>
         </div>
       </Panel>
-      <Panel title="Equity fan" hint="5–95% and 25–75% bands · median · actual path in amber · 16 sampled paths">
-        <FanChart
-          label="Simulated equity percentile fan"
-          fan={mc().fan.equity}
-          dates={mc().fan.dates}
-          token="accent"
-          format={compact}
-          samples={{ dates: mc().fan.sample_dates, series: mc().fan.samples }}
+      <Panel title="Equity fan" hint="whole-session circular blocks">
+        <McChart
+          chart={fanChart}
+          options={{
+            label: "Simulated equity percentile fan",
+            dates: mc().fan.dates,
+            fan: mc().fan.equity,
+            tone: "accent",
+            format: lakhs,
+            samples: { dates: mc().fan.sample_dates, series: mc().fan.samples },
+          }}
         />
       </Panel>
-      <Panel title="Underwater fan" hint="session-end drawdown bands · thresholds at −10%, −20%, −30%">
-        <FanChart label="Simulated underwater percentile fan" fan={mc().fan.underwater} dates={mc().fan.dates} token="negative" format={pct1} thresholds={[-10, -20, -30]} />
+      <Panel title="Underwater fan" hint="session-end drawdown · thresholds at −10%, −20%, −30%">
+        <McChart
+          chart={fanChart}
+          options={{
+            label: "Simulated underwater percentile fan",
+            dates: mc().fan.dates,
+            fan: mc().fan.underwater,
+            tone: "negative",
+            format: pct,
+            size: "",
+            thresholds: [-10, -20, -30],
+          }}
+        />
       </Panel>
       <div class="grid-2">
-        <Panel title="CAGR distribution" hint="share of paths per bin · KDE · actual dashed">
-          <Histogram label="CAGR distribution" dist={mc().distributions.cagr} format={pct1} />
+        <Panel title="CAGR distribution" hint="share of paths per bin · KDE in amber · actual marked">
+          <McChart chart={histogram} options={{ label: "CAGR distribution", dist: mc().distributions.cagr, format: pct }} />
         </Panel>
         <Panel title="Max drawdown distribution" hint="bar-level mark-to-market">
-          <Histogram label="Max drawdown distribution" dist={mc().distributions.max_dd_pct} format={pct1} />
+          <McChart chart={histogram} options={{ label: "Max drawdown distribution", dist: mc().distributions.max_dd_pct, format: pct }} />
         </Panel>
         <Panel title="Risk–return cloud" hint="sampled paths · x: max drawdown · y: CAGR · actual in amber">
-          <RiskReturn scatter={mc().scatter} />
+          <McChart chart={riskReturn} options={{ label: "Risk-return cloud: max drawdown against CAGR", scatter: mc().scatter }} />
         </Panel>
         <Panel title="Risk ladder" hint="probability and Monte Carlo standard error">
           <RiskLadder mc={mc()} />
@@ -83,23 +99,32 @@ export function McReport(props: { mc: MonteCarlo }) {
             {item => (
               <div>
                 <h3>{item.title}</h3>
-                <Histogram label={`${item.title} distribution`} dist={mc().distributions[item.key]} format={item.format} width={300} height={200} />
+                <McChart
+                  chart={histogram}
+                  options={{ label: `${item.title} distribution`, dist: mc().distributions[item.key], format: item.format, size: "short" }}
+                />
               </div>
             )}
           </For>
         </div>
       </Panel>
       <Show when={mc().bar_sensitivity.length}>
-        <Panel title="Block-length sensitivity" hint="median with 5–95% range · actual dashed · * primary">
+        <Panel title="Block-length sensitivity" hint="median with its 5–95% range · actual dashed · * primary">
           <div class="stack">
             <div class="grid-2">
               <div>
                 <h3>CAGR</h3>
-                <Sensitivity label="CAGR by block length" rows={mc().bar_sensitivity} pick={row => row.cagr} actual={mc().distributions.cagr.actual} />
+                <McChart
+                  chart={sensitivity}
+                  options={{ label: "CAGR by block length", rows: mc().bar_sensitivity, pick: row => row.cagr, actual: mc().distributions.cagr.actual }}
+                />
               </div>
               <div>
                 <h3>Max drawdown</h3>
-                <Sensitivity label="Max drawdown by block length" rows={mc().bar_sensitivity} pick={row => row.drawdown} actual={mc().distributions.max_dd_pct.actual} />
+                <McChart
+                  chart={sensitivity}
+                  options={{ label: "Max drawdown by block length", rows: mc().bar_sensitivity, pick: row => row.drawdown, actual: mc().distributions.max_dd_pct.actual }}
+                />
               </div>
             </div>
             <Table table={mc().tables.bar_sensitivity} />
@@ -109,8 +134,8 @@ export function McReport(props: { mc: MonteCarlo }) {
         </Panel>
       </Show>
       <div class="grid-2">
-        <Panel title="Autocorrelation" hint="daily returns (bars) and squared returns (amber) · dashed ±1.96/√n">
-          <Autocorrelation acf={mc().acf} />
+        <Panel title="Autocorrelation" hint="daily returns and squared returns per lag">
+          <McChart chart={autocorrelation} options={{ label: "Autocorrelation of daily returns", acf: mc().acf }} />
         </Panel>
         <Panel title="Horizon risk" hint="from inception · drawdown is session-end">
           <Table table={mc().tables.horizons} />

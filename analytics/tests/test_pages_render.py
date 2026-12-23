@@ -1,6 +1,7 @@
 """The exported pages run in a real browser: no script errors, and the charts,
 panels and tables are drawn. Skipped when no Chrome is installed."""
 
+import re
 import shutil
 import subprocess
 import tempfile
@@ -10,12 +11,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from analytics.ledger import replay
-from analytics.mc_report import build_payload, write_html as write_mc_html
+from analytics.montecarlo_report import build_payload, write_html as write_mc_html
 from analytics.metrics import analyze
 from analytics.montecarlo import MonteCarloConfig, run_montecarlo
 from analytics.report import build_report, chart_payload, write_html
 
-from .fixtures import engine_result, rich_bars
+from .fixtures import backtest_of, rich_bars
 
 CHROME = shutil.which("google-chrome") or shutil.which("chromium") or next(
     (path for path in ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",) if Path(path).exists()),
@@ -31,7 +32,7 @@ def backtest_result():
         benchmark_equity=benchmark,
     )
     return SimpleNamespace(
-        backtest=engine_result(bars),
+        backtest=backtest_of(bars),
         bars=bars,
         account=replay(bars, 10_000),
         performance=performance,
@@ -58,14 +59,21 @@ class RenderedPageTests(unittest.TestCase):
         self.assertGreaterEqual(dom.count("<canvas"), charts)  # lightweight-charts draw on canvases
         return dom
 
+    def assert_themed(self, dom):
+        """The page took a theme, its switch offers the other with the sun/moon icon, and the firm's
+        wordmark heads it."""
+        theme = re.search(r'<html lang="en" data-theme="(dark|light)"', dom)[1]
+        other = "light" if theme == "dark" else "dark"
+        self.assertRegex(dom, rf'<button id="theme-toggle"[^>]*title="Switch to {other} theme"[^>]*><svg class="[^"]*theme-icon')
+        self.assertIn("<strong>Sisyphus Research</strong><span>AlphaStudio</span>", dom)
+
     def test_backtest_report_draws(self):
         result = backtest_result()
         with tempfile.TemporaryDirectory() as tmp:
             page = Path(tmp) / "report.html"
             write_html(page, build_report(result.performance), chart=chart_payload(result))
             dom = self.check(page, panels=10, charts=3)
-        self.assertIn('data-theme="midnight"', dom)
-        self.assertIn("Theme: Midnight", dom)
+        self.assert_themed(dom)
         self.assertIn("Yearly performance", dom)
         self.assertIn("Profit", dom)
         self.assertIn(f"{result.performance.metrics['pnl']:+,.0f}", dom)
@@ -79,7 +87,7 @@ class RenderedPageTests(unittest.TestCase):
             page = Path(tmp) / "montecarlo.html"
             write_mc_html(page, payload)
             dom = self.check(page, panels=8, charts=6)
-        self.assertIn("Theme: Midnight", dom)
+        self.assert_themed(dom)
 
 
 if __name__ == "__main__":

@@ -8,28 +8,16 @@ import {
   type SeriesType,
   type Time,
 } from "lightweight-charts";
-import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, onSettled, untrack } from "solid-js";
 import type { Series, WorkingOrder } from "../api";
-import { addLine, Chart, seriesToken, toggleFullscreen, type Values } from "../charts";
+import { addLine, Chart, present, priceFormat, toggleFullscreen, type Values } from "../charts";
 import { dateTime, number } from "../format";
+import { Legend, observationLine, onPriceScale, toggled, type Layer } from "../legend";
 import { drawer, paletteOpen, setCursor } from "../state";
 import { color } from "../theme";
 import { Inspector } from "./Inspector";
 
 const BUYS = ["enter_long", "exit_short"];
-
-// An observation is a price level when it mostly stays within 50% of the bar's close.
-function onPriceScale(series: Series, values: Float64Array) {
-  let present = 0;
-  let near = 0;
-  values.forEach((value, i) => {
-    if (Number.isNaN(value)) return;
-    const close = series.close[i];
-    present += 1;
-    if (Math.abs(value - close) <= 0.5 * Math.abs(close)) near += 1;
-  });
-  return present > 0 && near >= 0.9 * present;
-}
 
 // A working order's level on every bar, null where it was not working.
 function orderLevels(series: Series, order: WorkingOrder) {
@@ -38,19 +26,17 @@ function orderLevels(series: Series, order: WorkingOrder) {
   return levels;
 }
 
-// One line on the chart: its legend group, pane, colour token and values.
-type Group = "Price levels" | "Working orders" | "Indicators";
-type Layer = { name: string; group: Group; pane: 0 | 1; token: string; values: Values; style?: LineStyle };
-const GROUPS: Group[] = ["Price levels", "Working orders", "Indicators"];
+// One line on the chart, with its values.
+type Line = Layer & { values: Values };
 
-function layers(series: Series): Layer[] {
+function layers(series: Series): Line[] {
   const names = Object.keys(series.observations);
-  const price = names.filter(name => onPriceScale(series, series.observations[name]));
+  const price = names.filter(name => onPriceScale(series.observations[name], series.close));
   const indicator = names.filter(name => !price.includes(name));
   const orders = Object.entries(series.orders).filter(([, order]) => order.kind !== "market");
   return [
-    ...price.map((name, i): Layer => ({ name, group: "Price levels", pane: 0, token: seriesToken(i), values: series.observations[name] })),
-    ...orders.map(([id, order]): Layer => ({
+    ...price.map((name, i): Line => ({ name, group: "Price levels", pane: 0, ...observationLine(i), values: series.observations[name] })),
+    ...orders.map(([id, order]): Line => ({
       name: id,
       group: "Working orders",
       pane: 0,
@@ -58,7 +44,7 @@ function layers(series: Series): Layer[] {
       values: orderLevels(series, order),
       style: order.action.startsWith("exit") ? LineStyle.Dotted : LineStyle.Dashed,
     })),
-    ...indicator.map((name, i): Layer => ({ name, group: "Indicators", pane: 1, token: seriesToken(i + price.length), values: series.observations[name] })),
+    ...indicator.map((name, i): Line => ({ name, group: "Indicators", pane: 1, ...observationLine(i), values: series.observations[name] })),
   ];
 }
 
@@ -144,6 +130,7 @@ export function Debug(props: { series: Series; bar?: number }) {
       wickDownColor: color("negative"),
       borderVisible: false,
       priceLineVisible: false,
+      priceFormat,
     });
     candles.setData(
       Array.from(series.times, (time, i) => ({ time: time as Time, open: series.open[i], high: series.high[i], low: series.low[i], close: series.close[i] })),
@@ -159,13 +146,14 @@ export function Debug(props: { series: Series; bar?: number }) {
         color: color(layer.token),
         title: layer.name,
         // indicators each get their own scale, so small and large ones both read
-        ...(layer.pane === 1 ? { priceScaleId: layer.name } : {}),
-        ...(layer.style === undefined ? {} : { lineStyle: layer.style, lineType: LineType.WithSteps }),
+        ...(layer.pane === 1 ? { priceScaleId: layer.name } : { priceFormat }),
+        ...(layer.style === undefined ? {} : { lineStyle: layer.style }),
+        ...(layer.group === "Working orders" ? { lineType: LineType.WithSteps } : {}),
       };
-      lines.set(layer.name, addLine(built, series.times, layer.values, options, layer.pane));
+      lines.set(layer.name, addLine(built, series.times, layer.values, options, layer.pane, present));
     }
     const hasIndicators = all().some(layer => layer.pane === 1);
-    addLine(built, series.times, series.position, { color: color("accent"), lineType: LineType.WithSteps, title: "position" }, hasIndicators ? 2 : 1);
+    addLine(built, series.times, series.position, { color: color("accent"), lineType: LineType.WithSteps, title: "position" }, hasIndicators ? 2 : 1, present);
     built.panes().forEach((pane, i) => pane.setStretchFactor(i === 0 ? 4 : 1));
     hidden().forEach(name => lines.get(name)?.applyOptions({ visible: false }));
     const bar = pinned();
@@ -176,46 +164,13 @@ export function Debug(props: { series: Series; bar?: number }) {
     built.subscribeClick(param => setPinned(param.time === undefined ? undefined : indexOf.get(param.time as number)));
   };
 
-  const toggle = (names: string[]) =>
-    setHidden(current => {
-      const showing = names.some(name => !current.includes(name));
-      return showing ? [...new Set([...current, ...names])] : current.filter(name => !names.includes(name));
-    });
+  const toggle = (names: string[]) => setHidden(current => toggled(current, names));
 
   return (
     <div ref={root} class="debug">
       <div class="panel">
         <div class="panel-head">
-          <div class="legend" aria-label="Series">
-            <For each={GROUPS}>
-              {group => (
-                <Show when={all().filter(layer => layer.group === group)}>
-                  {members => (
-                    <Show when={members().length}>
-                      <div class="legend-group">
-                        <button type="button" title={`Show or hide all ${group.toLowerCase()}`} onClick={() => toggle(members().map(layer => layer.name))}>
-                          <h3>{group}</h3>
-                        </button>
-                        <For each={members()}>
-                          {layer => (
-                            <button
-                              class="legend-item"
-                              type="button"
-                              aria-pressed={hidden().includes(layer.name) ? "false" : "true"}
-                              onClick={() => toggle([layer.name])}
-                            >
-                              <i style={{ background: `var(--${layer.token})` }} />
-                              {layer.name}
-                            </button>
-                          )}
-                        </For>
-                      </div>
-                    </Show>
-                  )}
-                </Show>
-              )}
-            </For>
-          </div>
+          <Legend layers={all()} hidden={hidden()} onToggle={toggle} />
           <div class="row">
             <button class="button small" type="button" title="Previous fill ( [ )" onClick={() => jump(-1)}>
               ← Fill

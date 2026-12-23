@@ -1,5 +1,6 @@
 import { For } from "solid-js";
 import type { Monthly } from "../api";
+import { scrollable } from "../../design/components.js";
 import { percent, tone } from "../format";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -17,8 +18,8 @@ export function MonthlyGrid(props: { data: Monthly; points?: boolean }) {
     };
   };
   return (
-    <div class="table-scroll">
-      <table>
+    <div ref={scrollable} class="table-scroll">
+      <table class="monthly">
         <thead>
           <tr>
             <th>Year</th>

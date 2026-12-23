@@ -1,15 +1,23 @@
+import { useNavigate } from "@solidjs/router";
+import type { JSX } from "@solidjs/web";
 import { createMemo, createSignal, For, Show } from "solid-js";
+import { scrollable } from "../../design/components.js";
 import type { Series, Trade } from "../api";
 import { dateTime, number, percent, tone } from "../format";
-import { go, href } from "../route";
+import { href } from "../route";
 import { Cards, Panel } from "../ui";
 
 const PAGE = 100;
 
-// `toned` colours the cell by the sign of its value.
-type Column = { label: string; key: (trade: Trade) => number | string; cell: (trade: Trade) => string; numeric?: boolean; toned?: boolean };
+// `toned` colours the cell by the sign of its value; `breaks` lets it wrap where its cell allows.
+type Column = { label: string; key: (trade: Trade) => number | string; cell: (trade: Trade) => JSX.Element; numeric?: boolean; toned?: boolean; breaks?: boolean };
+
+// An order id that may break after its underscores, so a rare long one (ROLLOVER_SQUAREOFF) takes two
+// lines rather than widening its column for every row.
+const orderId = (id: string) => id.split("_").flatMap((part, i) => (i ? ["_", <wbr />, part] : [part]));
 
 export function Trades(props: { id: string; series: Series }) {
+  const navigate = useNavigate();
   const time = (bar: number) => dateTime(props.series.times[bar]);
   const COLUMNS: Column[] = [
     { label: "Entry", key: t => t.entry, cell: t => time(t.entry) },
@@ -22,8 +30,8 @@ export function Trades(props: { id: string; series: Series }) {
     { label: "P&L", key: t => t.pnl, cell: t => number(t.pnl, 0), numeric: true, toned: true },
     { label: "Cumulative P&L", key: t => t.cumulativePnl, cell: t => number(t.cumulativePnl, 0), numeric: true, toned: true },
     { label: "Bars", key: t => t.exit - t.entry, cell: t => String(t.exit - t.entry), numeric: true },
-    { label: "Opened by", key: t => t.opened, cell: t => t.opened },
-    { label: "Closed by", key: t => t.closed, cell: t => t.closed },
+    { label: "Opened by", key: t => t.opened, cell: t => orderId(t.opened), breaks: true },
+    { label: "Closed by", key: t => t.closed, cell: t => orderId(t.closed), breaks: true },
   ];
 
   const [side, setSide] = createSignal(0);
@@ -97,19 +105,17 @@ export function Trades(props: { id: string; series: Series }) {
               }}
             />
           </div>
-          <div class="table-scroll">
+          <div ref={scrollable} class="table-scroll">
             <table>
               <thead>
                 <tr>
                   <For each={COLUMNS}>
                     {(column, i) => (
-                      <th
-                        class={["sortable", { num: column.numeric }]}
-                        aria-sort={sort().column === i() ? (sort().descending ? "descending" : "ascending") : "none"}
-                        onClick={() => sortBy(i())}
-                      >
-                        {column.label}
-                        {sort().column === i() ? (sort().descending ? " ↓" : " ↑") : ""}
+                      <th class={["sortable", { num: column.numeric }]} aria-sort={sort().column === i() ? (sort().descending ? "descending" : "ascending") : "none"}>
+                        <button type="button" onClick={() => sortBy(i())}>
+                          {column.label}
+                          {sort().column === i() ? (sort().descending ? " ↓" : " ↑") : ""}
+                        </button>
                       </th>
                     )}
                   </For>
@@ -118,11 +124,12 @@ export function Trades(props: { id: string; series: Series }) {
               <tbody>
                 <For each={shown()}>
                   {trade => (
-                    <tr class="clickable" onClick={() => go(href.backtest(props.id, "debug", trade.entry))}>
+                    <tr class="clickable" onClick={() => navigate(href.backtest(props.id, "debug", trade.entry))}>
                       <For each={COLUMNS}>
-                        {column => (
-                          <td class={[{ num: column.numeric }, column.toned ? tone(Math.sign(Number(column.key(trade)))) : undefined]}>
-                            {column.cell(trade)}
+                        {(column, i) => (
+                          <td class={[{ num: column.numeric, breaks: column.breaks }, column.toned ? tone(Math.sign(Number(column.key(trade)))) : undefined]}>
+                            {/* the entry opens the trade in Debug from the keyboard too */}
+                            {i() ? column.cell(trade) : <a href={href.backtest(props.id, "debug", trade.entry)}>{column.cell(trade)}</a>}
                           </td>
                         )}
                       </For>
