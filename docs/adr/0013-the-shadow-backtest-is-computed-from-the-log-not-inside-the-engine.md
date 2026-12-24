@@ -1,6 +1,6 @@
 # The shadow backtest is computed from the log, not inside the engine
 
-Amended by ADR 0014: `<strategy>.exe shadow` reads a stream Python sends, and the log is Python's tagged JSON.
+Amended by ADR 0014: `<strategy>.exe shadow` reads a stream Python sends, and the log is Python's tagged JSON. Amended by ADR 0019: the shadow is worked out when a report first needs it, by the build that ran the run, and kept in the cache.
 
 Supersedes the shadow part of ADR 0012. The engine used to carry a second simulation, a backtest stepped with every bar and roll, and wrote its fills into each bar record. Nothing it computed affected trading, yet an exception in it would have stopped a run that holds real positions, and the live process paid for a simulation only reports needed.
 

@@ -20,8 +20,12 @@ _Avoid_: synthetic future price, parity price
 The multiple of 100 nearest the NIFTY index at a given moment (a half rounds up), on the front monthly expiry. Backtests instead use the ATM strike recorded in the historical data. Nubra's option-chain `atm` is the same rounding of the same index (checked 8 Dec 2026), so it is no second source: a live run takes the index stream and opens nothing while it is stale.
 _Avoid_: current strike, spot strike
 
+**Cash close**:
+15:30 IST, when the cash market and so the NIFTY index stop. F&O trades on past it until **F&O's close**: 15:30 before 3 Aug 2026, 15:40 from then, 15:45 from 7 Dec 2026 (`cal.NSE`, ADR 0021).
+_Avoid_: market close (say which)
+
 **Signal bar**:
-A 30-minute, clock-aligned bar of synthetic prices that a strategy is stepped with, labelled by its end time. Each price comes from the ATM pair at that moment, so the bar switches pair whenever the ATM strike moves, even mid-bar; in a live run each leg contributes its bid/ask mid.
+A 30-minute, clock-aligned bar of synthetic prices that a strategy is stepped with, labelled by its end time. The day's last bar runs past the cash close to F&O's close: 15:00–15:45 (ADR 0021). Each price comes from the ATM pair at that moment, so the bar switches pair whenever the ATM strike moves, even mid-bar; in a live run each leg contributes its bid/ask mid.
 _Avoid_: candle, OHLC (when this specific bar is meant)
 
 **Held pair**:
@@ -72,7 +76,7 @@ The single piece of code that steps a strategy with each closed signal bar and t
 _Avoid_: runner, step loop
 
 **Live run directory**:
-Where one live run keeps everything it records: `runs/<venue>/<strategy>/<started-at>/`, holding its input log and event log. A fresh start always makes a new one, and none is ever renamed.
+Where one live run keeps everything it records: `runs/<venue>/<strategy>/<started-at>/`, holding its input log, its event log and the strategy build that started it. A fresh start always makes a new one, and none is ever renamed.
 _Avoid_: run folder, paper dir
 
 **Fresh start**:
@@ -86,11 +90,27 @@ _Avoid_: restart (when resume is meant)
 The parameters a live run trades with: bar size, session hours, roll rule, execution limits, staleness and warmup length, and initial capital. Frozen into the event log's header at a fresh start, so a run's config is a recorded fact.
 
 **Input log**:
-Every event the engine received during a live run, in order, with its clock events. The engine and the strategy are a function of it, so it is enough to reproduce the run.
+What a live run's engine received that is the run's own: its account's events and its clock, each with its place in the live tape. Together with the tape and the fetched history in the market store, it gives every event the engine received, in order, and so reproduces the run.
 _Avoid_: ticks file, recording
 
+**Market store**:
+All market data, fetched or recorded, kept apart from the backtests and live runs that use it: `data/market/<market>/<instrument>/<resolution>/`. Raw data only; anything derived from it is worked out again.
+_Avoid_: raw data folder, database
+
+**Market data library**:
+The part of the market store that `marketdata/` keeps: the minutes, and some seconds, of every NSE and BSE future and option, their shares and indices, and MCX's futures, each source in files of its own, with the exchanges' own daily files to hold them against (ADR 0023). A live run neither reads nor writes it.
+_Avoid_: database, data lake
+
+**Contract-day**:
+One contract, share or index on one day: what the market data library checks, and takes whole from one source. It is *complete* (its bars make the exchange's high, low and volume, without an outage), *differs*, *missing* (the exchange saw trades, the source has none) or *unchecked* (there is no file of the exchange for it).
+_Avoid_: gap (the live monitor's)
+
+**Live tape**:
+A day's index ticks and option quotes in the order a live run received them, in the market store. One run records it at a time, a PROD run before a UAT run.
+_Avoid_: tick file, session tape (the monitor's)
+
 **Event log**:
-The append-only record of everything that happened in a live run, written by the Python shell as tagged JSON facts (`protocol/events.md`): each bar record, every intent and what it executed, every order sent and how it closed, rollovers, pauses, halts, resets and alerts. A resume rebuilds the engine from it, and every view of a run reads it, never re-running the strategy.
+The append-only record of everything that happened in a live run, written by the Python shell as tagged JSON facts (`docs/protocol/events.md`): each bar record, every intent and what it executed, every order sent and how it closed, rollovers, pauses, halts, resets and alerts. A resume rebuilds the engine from it, and every view of a run reads it, never re-running the strategy.
 _Avoid_: journal, snapshot
 
 **Bar record**:
@@ -101,10 +121,10 @@ _Avoid_: bar report
 The engine asking the market data feed for the index's minute closes, or given options' minute candles (open, high, low, close), over a time range. Warmup and backfill bars are built from the answers by the engine itself, by the backtest's rule for minute candles (a minute's high is K + the call's high − the put's low, its low K + the call's low − the put's high), and so is the bar still open at the start, as far as it got; the live bar carries on from it.
 
 **Backfill**:
-The signal bars a resumed live run missed while its engine was stopped, built from history requests and stepped like warmup bars before trading continues. A backfill that fails refuses to start, and so does one with a rollover in the gap (ADR 0015).
+The signal bars a resumed live run missed while its engine was stopped, built from history requests and stepped like warmup bars before trading continues. A backfill that fails refuses to start, and so does one with a rollover in the gap that the run's log doesn't hold (ADR 0015).
 
 **Shadow backtest**:
-A backtest of a live run's logged signal bars and rollovers, without costs, computed after the run from its event log and kept beside it in `shadow.ndjson`. A run report compares live with it. The engine never runs it.
+A backtest of a live run's logged signal bars and rollovers, without costs, computed from its event log when a report first needs it. A run report compares live with it. The engine never runs it.
 _Avoid_: reference backtest, parity run
 
 **Run report**:
@@ -123,7 +143,7 @@ _Avoid_: repair, hedge fix
 Comparing the ledger with the execution venue's reported positions. A disagreement pauses trading, since the positions may lag a fill, and halts it once it has lasted 10 s.
 
 **Pause**:
-A temporary stop for a condition that clears by itself; trading resumes automatically. Stale quotes, a closed market, a disconnected venue or positions that disagree with the ledger stop all trading; market data stale for 30 s in session also asks the feed to reconnect, every 30 s while it stays so. A stale index stops only entries: it picks the strike an entry opens, while an exit is priced by its own pair's quotes.
+A temporary stop for a condition that clears by itself; trading resumes automatically. Stale quotes, a closed market, a disconnected venue or positions that disagree with the ledger stop all trading; market data stale in session also asks the feed to reconnect, as soon as the operator hears of it and every 30 s while it stays so, and order updates down in session ask the venue to reconnect them every 30 s. A stale index stops only entries: it picks the strike an entry opens, while an exit is priced by its own pair's quotes. After the cash close the index no longer moves, and counts as fresh if it was fresh then (ADR 0021).
 
 **Halt**:
 A persistent stop on new entries that survives restarts and needs an explicit reset, raised when the engine can no longer trust its own state. Risk-reducing exits remain allowed while data is fresh and positions reconcile.
@@ -137,7 +157,7 @@ _Avoid_: strat tag, algo id
 Feeding historical signal bars to a strategy at a fresh start, only so its indicators have values when trading starts. The engine builds them from history requests. During warmup the strategy is always flat and no fills happen; the ledger starts from the configured balance afterwards.
 
 **Rollover**:
-Moving an open position from the expiring option pair to the next month's ATM pair at a configured time before monthly expiry. The strategy sees one continuous position; the rollover's P&L and fees still reach its account. It waits for fresh quotes in both months, a fresh index and a connected venue, and halts the run at its deadline without them.
+Moving an open position from the expiring option pair to the next month's ATM pair at a configured time before monthly expiry: one session before it, at 15:20. On that day a live run that is flat moves to the next month without waiting, from 09:20, and opens no position in the expiring one (ADR 0022). From a week before, starting a live run asks whether the market is open that day, since a run can't see a holiday coming (ADR 0020). The strategy sees one continuous position; the rollover's P&L and fees still reach its account. It waits for fresh quotes in both months, a fresh index and a connected venue, and halts the run at its deadline without them.
 _Avoid_: roll, expiry switch
 
 **Roll gap**:
@@ -181,7 +201,7 @@ A strategy executable started as `<strategy>.exe serve` by the engine for a live
 _Avoid_: OCaml engine, child, worker
 
 **Strategy protocol**:
-The lockstep NDJSON conversation between the engine and the strategy process: one input per line on its stdin, exactly one reply line per input on its stdout (`protocol/strategy.md`).
+The lockstep NDJSON conversation between the engine and the strategy process: one input per line on its stdin, exactly one reply line per input on its stdout (`docs/protocol/strategy.md`).
 
 **Order management**:
 The part of the engine that executes a ticket at the execution venue (`live/oms.py`): limit orders capped a few points past each leg's touch (a cap, not the price paid; ADR 0016), cancels and reprices with twice the room each time, a one-leg order as a plain order, leg completion and margin checks (a refused one asked again for 3 s). An order the broker rejected fails its basket at once; a cancel left unconfirmed asks the venue where the order stands before it fails the basket. Nothing is sent at or after the session's close: an execution still running then ends with what filled, without a halt, and the strategy's stop fires again at the next open if it is still crossed. It knows nothing about strategies or instrument models.
@@ -197,10 +217,21 @@ _Avoid_: combo, bundle
 
 ## Analytics
 
+**Scenario**:
+What a backtest runs on: the prices, and the costs and rollovers that go with them. One of `futures`, `spot` (30-minute bars), `spot-1m` (NIFTY spot in one-minute bars, as recorded) and `synthetic`.
+_Avoid_: market, dataset
+
 **Saved backtest**:
 A completed backtest the analytics UI keeps under `reports/backtests/<id>/`, with its config, report, per-bar series and any Monte Carlo analysis. It can be renamed, annotated, re-run or deleted. The UI says "backtest", not "run", because a run means a live run.
 _Avoid_: run, job (for the saved thing)
 
+**Live monitor**:
+The analytics UI's page for a PROD run (`live/monitor.py`), read from the run's logs and never written. It charts the series' candles for one session (today's forming as ticks arrive) or for all sessions together, with nights and weekends left out. On the chart: every level the strategy held (its observations, working orders and position), drawn over the time it held it; its fills at their prices; and the gaps.
+_Avoid_: dashboard
+
+**Gap**:
+A minute or more of a session that the monitor's chart shades. *Stopped*: the run was not running (no clock in the input log). *Stale*: the run was up, but the series did not tick. *Paused*: the series ticked, but the engine had paused trading (its pause alerts, until it resumed or started again), so the strategy saw no ticks. Shorter outages are left out.
+
 **Design kit**:
-The shared styling in `design/`: themes, component classes, fonts and the chart theme. The analytics UI and the exported HTML reports both use it, and no page defines colours of its own.
+The shared styling in `ui/design/`: Sisyphus Research's dark and light themes (ADR 0018), component classes, fonts and the chart theme. The analytics UI and the exported HTML reports both use it, and no page defines colours of its own.
 _Avoid_: theme (for the whole kit), stylesheet, component library

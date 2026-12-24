@@ -2,7 +2,7 @@
 
 Supersedes ADR 0001 and ADR 0011. Narrows ADR 0010. Amends ADRs 0005, 0012 and 0013. ADRs 0002 and 0003 stand.
 
-The OCaml side of a live run shrinks to what has to be identical to the backtest: stepping the strategy (`Stepper`), its working orders and trigger rules (`Orders`), the ledger it reads (`Ledger`) and back-adjusting at a rollover. It runs as `<strategy>.exe serve`, a child process that Python calls in lockstep over the strategy protocol (`protocol/strategy.md`): one JSON input per line in, exactly one reply line out. It reads no files and has no clock.
+The OCaml side of a live run shrinks to what has to be identical to the backtest: stepping the strategy (`Stepper`), its working orders and trigger rules (`Orders`), the ledger it reads (`Ledger`) and back-adjusting at a rollover. It runs as `<strategy>.exe serve`, a child process that Python calls in lockstep over the strategy protocol (`docs/protocol/strategy.md`): one JSON input per line in, exactly one reply line out. It reads no files and has no clock.
 
 Python owns everything else, as a functional core with an imperative shell:
 - `market/` is a data layer with no live code and no I/O: instruments, the calendar, the quote book, the tick-to-bar fold, history to bars, fees, and the instrument model (`SyntheticFuture` now, futures later).
